@@ -1,0 +1,173 @@
+# Why do the mice choose what they choose, and why do they break fixation?
+
+Working plan, started 2026-12-11. Everything of this project is in this folder (`choices_and_fixation_breaks/`):
+
+- `fixation_breaks_dataset.ipynb`: the data (only sessions from 25 July 2026, when the sound bug was fixed), saved in `~/asta_test/fixation_breaks_post_fix/`.
+- `choices_and_fixation_breaks.ipynb`: kernels, history and breaks (GAD2).
+- `high_tones.ipynb`: why most GAD2 mice ignore the high tones.
+- `changes_of_mind.ipynb`: leaving early and changing their mind after a break, in every cohort.
+- `screenshots/`: how the new plots look in the reports and the explorer.
+
+Update the status of each step as we go.
+
+## Where we are
+
+Dataset: 1.4 million trials, 21 mice, with every tone of every trial.
+
+Results so far, in the 9 GAD2 mice (`choices_and_fixation_breaks.ipynb`, 11 December 2026):
+
+- **8 of 9 mice only use the low tones** ("many low tones: right, few: left"). High tones have no weight, except in NUO058. Same in two boxes. Use low and high tones separately in every model.
+- **The kernel follows the moment of leaving.** The weight is highest 70-80 ms before they leave. The first tones also count.
+- **Time and frequency are enough.** A weight for each of the 300 combinations does not predict better.
+- **Louder:** a louder tone weighs more; in louder trials they go more to the right (the low side), break more, and are a bit more accurate.
+- **History:** almost only the last rewarded choice. The second one back adds a little. Choices without reward: no common effect, and the older ones show a side preference.
+- **Breaks:** low tones make them leave, and the last rewarded side changes it. The expectation only acts in the first attempt; the strength of the evidence acts in all of them.
+- **A break looks like a decision:** the final choice depends more on the tones heard before the break than on the new ones.
+
+- **High tones: settled** (14 December): the age and genetic background of the GAD2 mice; the younger mice use both octaves. The speakers will be calibrated soon; no more work on it here.
+- **Leaving early:** a clear beginning of the sound makes them leave sooner (mostly in easy trials); within the hard trials only a small inverted V (5 to 15 ms longer when ambiguous) in the three cohorts.
+- **Changes of mind:** after half of the breaks they poke a side port, following the tones heard before the break. 6 to 20% of those pokes are followed by the other choice, three quarters of them fixing a wrong poke. They change when the evidence before the break was weak, when the new evidence goes against the poke, when they stay away longer, and less when the poke was the last rewarded side. The same in the three cohorts.
+
+How the sound is made: a 30 ms tone starts every 20 ms, 25 positions. `ambiguous_beginning_time` was never passed to `cloud_of_tones_matrices` until the fix of 14 December (committed to `hmv_claude` of auditory-task-python, not deployed yet).
+
+## 1. Fixation breaks (first analysis)
+
+Mice: 9 from COT_cannula_GAD2 (0.3 s hold, trained). Confirm in NUO066-070 and in the sessions of COT_unilateral_sound with a 0.3 s hold.
+
+- [x] Model the moment of the break, every 20 ms, first version: time in the hold, last outcome, tones so far, and whether they match the last choice. The match improves the prediction of new sessions in 8 of 9 mice.
+- [x] More trials back, all the attempts, loudness, each frequency. The 60 ms delay is fine (checked by the user). Only breaks after 200 ms (decided 11 December).
+- [ ] Add the time in the session. Then repeat in NUO066-070 (not run yet, to keep it a fair test).
+- [x] Do they hear the high tones? Settled: see "Why the high tones are ignored" below.
+- [x] Changes of mind after a break, in every cohort (`changes_of_mind.ipynb`).
+- [ ] Changes of mind, next: do they learn from the unrewarded poke (next trial)? Do drugs change them? Are they more common in some states?
+- [ ] Leaving early: separate confidence from loudness, with the evidence of the high tones only, in NUO058 and the frequency project.
+- [x] Is a break a decision already made? First answer: it looks like it.
+- [ ] Are they more accurate after a break because they were sure, or because they hear the sound again? Compare trials with the same total sound heard. Each attempt plays the same sound from the start.
+- [ ] Sort out the 150-200 ms breaks, which go the other way (fewer when the side repeats).
+- [ ] Asta: ask `analyze-data` the main question without giving the answer. Needs approval to upload.
+
+## Why the high tones are ignored: settled 14 December
+
+The user's conclusion: it is the age and background of the mice (younger mice use both bands). The speakers will be calibrated soon, so the 1 kHz calibration is left aside. Kept below for the record.
+
+Three explanations: (A) the high tones are much quieter at the mouse than we think, (B) the mice hear them badly, (C) they hear them but use another strategy.
+
+Known (14 December): every tone, 5 to 40 kHz, gets its gain from the **1 kHz calibration**. The calibration files only have that sound (the `low_cloud_50` / `high_cloud_50` sounds exist in the task code but were never measured), and both speakers have the same values. Sample rate 96 kHz, so 40 kHz can be played.
+
+1. **Measure (needs the user, in the boxes):** the real level of each of the 12 frequencies at the center port, with a microphone that reaches 40 kHz (a normal sound meter stops near 20 kHz). This alone can answer A.
+2. **In the data we have (no new experiments):**
+   - Weight of each high frequency, in every mouse and project. A fall from 22 to 40 kHz points to A or B; flat zero points to C.
+   - High tones x loudness of the trial: if they are near the threshold, they should count more in loud trials.
+   - Do the high tones change something else: reaction time, breaks, the time of leaving? Then they are heard.
+   - Over training (NUO066-070, iDisco mice): were the high tones used early and dropped later (C), or never used? Age: do the weights fall over months? (C57BL/6 mice lose high-frequency hearing with age.)
+3. **Task changes (mice are training now):** a few probe trials with only high tones and no low ones, or only low ones; the calibration of the cloud sounds per octave.
+4. If needed: hearing tests (ABR) in a few mice.
+
+Done 14 December (`high_tones.ipynb`):
+- The frequency project mice (young, village02) use both octaves up to 40 kHz; the unilateral mice (village06) use high tones up to ~31 kHz, less at 35-40 kHz. So high tones can be heard and used.
+- In the GAD2 mice the high tones change nothing: not the choice, the breaks, the reaction time or the time they stay, and not even in the louder trials.
+- GAD2 mice learned the tones mostly after the sound fix (weights small before, the low ones grow from July to October); the high ones never come in, except in NUO058.
+- Fits better with "too quiet / not heard" than with "a strategy". Age (Cdh23 ahl) is a candidate.
+- ~~Next: dates of birth and background; measure the 12 frequencies.~~ Not needed (user, 14 December).
+
+## 2. Choices (the basis for everything after)
+
+Step by step, each model must predict held-out sessions better than the one before, in each mouse.
+
+- [ ] GLM: low tones, high tones, loudness, side bias, last choice (rewarded / not rewarded), slow trace of past choices, break in this trial. First version done.
+- [x] Temporal, frequency and loudness kernels, the 300 combinations, and the kernel by leaving time.
+- [ ] GLM-HMM: are there engaged, biased and disengaged states? Do the breaks change with the state? See section 7 for the full plan.
+  - Use the lab's package `glmhmmt` (`~/Github/glmhmmt`): `fit_glmhmm(y, X, session_ids, U=..., num_states=..., cv_folds=...)`. It takes arrays and leaves out whole sessions. With `U` (the GLM-HMM-T) we can ask what moves a mouse from one state to another: last reward, a break, the drug.
+  - It needs its own environment (numpy 2, jax), not `dev`. Use the `glmhmm` environment: since 11 December it has the version of `~/Github/glmhmmt` (0.4.2), and it recovers simulated states.
+- [ ] Simulate each model and recover its parameters before interpreting it.
+
+## 3. MK-801 and muscimol
+
+- MK-801: 9 GAD2 mice, 6 to 12 sessions each, with a similar number of saline sessions.
+- Muscimol: 3 mice (ACV023, 029, 031), 13 to 15 sessions each, in the tail of the striatum and/or the superior colliculus, with saline. Few mice: describe each one.
+- Optogenetics: in `postdoc_data`, a different version of the task.
+
+- [ ] Write the predictions **before** looking at the MK-801 sessions (nobody has looked at them in this project).
+- [ ] Does MK-801 change the sound weight, its timing, the effect of the last reward, the states, or the breaks? Compare with saline, per mouse.
+
+## 4. Learning
+
+- NUO066-070: whole training from August 2026, all after the fix.
+- dual2AFC_iDisco: 12 mice from the first day; NUO078-083 started with light and NUO084-089 with sound.
+- Older cohorts: their sound trials have the bug.
+
+- [ ] Weights that change over trials (PsyTrack) and the kernel by training phase.
+- [ ] What comes first: using the sound, using the last reward, or breaking fixation?
+
+## 5. Changes in the task (mice are training now)
+
+**Remind the user after looking better at the data** (asked 11 December). Then read `auditory-task-python` and the village code, and suggest what to change and how.
+
+| Change | Question | Effort |
+|---|---|---|
+| Use the ambiguous beginning: **committed 14 December (`hmv_claude`), not deployed yet**. Record the date it starts in lecilab, and leave out the first 2 positions in the kernels from then on | Do they wait for informative tones? | Done |
+| Trials with only high tones or only low tones, or with balanced loudness | Do they hear the high tones, or ignore them? | Small |
+| Vary the hold between trials, or between sessions | Does the peak of the kernel move with the moment they may leave? | Small |
+| Blocks where the side repeats or alternates more often | Do breaks follow an expectation that we control? | Medium. The anti-bias must be off |
+| Trials where the evidence changes halfway | When is the choice made? Can it still change? | Medium |
+| A few trials with the sound only early or only late | Direct test of the kernel | Medium |
+| Blocks with more reward in one port | Automatic against goal-directed choices, and how it fluctuates in a session (section 7) | Medium |
+| Stop the sound when the mouse leaves the center | Today the tones after leaving may still count | Check first what the task does |
+
+## 6. Into the reports
+
+Asked 11 December: choose the most informative plots, and add them to lecilab. One mouse in its report, the cohort in the overview.
+
+- [x] 14 December (not committed): **choices by number of low and high tones** (the user's favourite), with all the hard trials of a mouse.
+  - lecilab: `metrics.sound.tone_counts`, `metrics.sound.choices_by_tone_counts`, `plots.choices_by_tone_counts_plot`; a panel in the training history (`figures.panels.choices_by_tones`); `reports.overview.tone_choices_figure` (a plot per mouse); `models.kernels` (`frequency_kernel`, `temporal_kernel`); gallery, tutorial, docs, tests.
+  - village-report-generator: a cell in the overview of the template.
+  - behavior-data-visualizer: `figures.tones_figure`, next to the psychometric curve (all the hard trials until the chosen day).
+- [ ] Other candidates: frequency kernel, weight of the last rewarded choice, breaks in the first attempt, kernel by leaving time, changes of mind.
+
+## 7. States, impatience and working bouts (GLM-HMM, deep analysis with the user)
+
+The idea (user, 14 December): Pillow's work (Ashwood 2022, Bolkan 2022) finds that mice switch between an **engaged** state (driven by the stimulus) and **disengaged** states (driven by history, or biased). This is clearest in head-fixed mice, which are forced to respond. A freely moving mouse that disengages can simply stop starting trials, so the states may look different: an **automatic** versus a **goal-directed** way of doing trials, and **working bouts** with rests between them.
+
+1. **Working bouts (no model needed, first):**
+   - [ ] Define a bout: trials separated by less than X s (choose X from the distribution of the time between trials; check a few values). Per mouse and session: bout length, rest length, trials per hour, time of day.
+   - [ ] How accuracy, breaks, history and the tone weights change within a bout (first trials against last trials).
+   - [ ] **MK-801 against saline:** the user's result is that in freely moving mice MK-801 does not change accuracy but shortens the working bouts (head-fixed mice go more to the disengaged state). Reproduce it with the GAD2 MK-801 sessions: bout length, rest length, accuracy within bouts. Write the prediction before looking (section 3).
+2. **GLM-HMM on the choices** (`glmhmmt`, `glmhmm` environment):
+   - [ ] Inputs: low tones, high tones, loudness, last choice rewarded and not rewarded, slow trace, bias. 1 to 4 states, held-out sessions; simulate and recover first.
+   - [ ] Is there an engaged and a history/bias state? How long do they last? Do they line up with the working bouts (state at the start and end of a bout)?
+3. **Impatience as a state:**
+   - [ ] Breaks as part of the model: a state with more breaks (an "impatient" state), or the break as a second output. After one break another one is more likely: is it a state?
+   - [ ] GLM-HMM-T (`U`): what moves the mouse between states: the last reward, a break, time in the session, the time since the last trial, the drug.
+   - [ ] Changes of mind and leaving early, by state.
+4. **Automatic against goal-directed (an experiment, mice are training now):**
+   - [ ] Give more reward in one port (blocks), and follow through the session how much the choice follows the reward value. Goal-directed: it follows the value; automatic: it does not. Does this fluctuate within a session, and with the states or bouts?
+   - [ ] Remind the user when we discuss the task changes (section 5).
+
+## 8. The older notebooks of this repo
+
+The other notebooks of `behavior-analysis-notebooks` were left as they were (14 December).
+
+- [ ] Look through them (`fixation_breaks_analysis`, `engagement_analysis`, `escape_analysis`, `unilateral_sound_analysis`, `Nuo_cannulas`, `2AFC_multisensory_blocks`, ...): what each one does, what is duplicated, what is now in lecilab, what still runs.
+- [ ] Organize them in folders by project, as this one; move the reusable code to lecilab; remove the dead code; a README with what is where.
+
+## Literature
+
+Based on 24 searches, not a complete review. "Open" means that we found no paper doing it.
+
+| Question | Known | Open | Our data |
+|---|---|---|---|
+| Breaks and expectation | Rats: premature responses compete with the evidence ([Hernandez-Navarro 2021](https://doi.org/10.1038/s41467-021-27302-8)); rewards gate the expectation ([Hermoso-Mendizabal 2020](https://doi.org/10.1038/s41467-020-14824-w)) | Breaks as a trial-by-trial readout of expectation in mice | Strong |
+| Temporal kernels | Well studied in rats ([Brunton 2013](https://doi.org/10.1126/science.1233912), [Hyafil 2022](https://www.ncbi.nlm.nih.gov/pubmed/37140191), [Luo 2025](https://doi.org/10.1038/s41586-025-09528-4)); tone clouds in mice ([Ishizu 2024](https://doi.org/10.1038/s41467-024-48338-6)) | Whether the kernel follows the time the mouse must wait | Good, better with a variable hold |
+| NMDA block | Humans on ketamine commit too early ([Salvador 2022](https://doi.org/10.1038/s41467-021-27876-3)); monkeys ([Cavanagh 2020](https://pdfs.semanticscholar.org/50b3/6c4c6ade5dde6619bdb3a3d3ddcf4b412c65.pdf)); MK-801 makes mice impulsive in go/no-go ([Wang 2025](https://doi.org/10.1002/advs.202502079)) | Kernel, history and breaks together, under MK-801, in mice | **Strong, the most novel** |
+| States | Established ([Ashwood 2022](https://doi.org/10.1038/s41593-021-01007-z), [Hulsey 2024](https://www.ncbi.nlm.nih.gov/pubmed/38280196)) | Whether breaks depend on the state | Good |
+| Learning | Weights through training ([Roy 2021](https://www.ncbi.nlm.nih.gov/pubmed/33412101), [Cuturela 2024](https://www.ncbi.nlm.nih.gov/pubmed/39651276)) | The temporal kernel and the breaks through learning | Good, 5 mice so far |
+| Tail of the striatum | Its silencing impairs or biases tone choices ([Guo 2018](https://doi.org/10.1038/s41467-018-03994-3), [Greenstreet 2025](https://doi.org/10.1038/s41586-025-09008-9)) | Which part of the choice it changes | 3 mice |
+
+A caution for the kernels: their shape also reflects how the decision is made, not only how the sound is heard ([Okazawa 2018](https://doi.org/10.1038/s41467-018-05797-y)).
+
+## Rules
+
+- Analyse per mouse, and then across mice: trials of the same mouse are not independent.
+- Choose the model in the GAD2 mice and confirm in the others.
+- The GAD2 sessions without drug are between injection days: check that the previous day does not matter.
+- Nothing is uploaded to Asta without approval.
