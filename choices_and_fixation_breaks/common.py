@@ -1,10 +1,11 @@
 """
 Code shared by the notebooks of this folder.
 
-To add a cohort to every notebook, add its project to COHORTS: it only has to be
-in trials.parquet (see fixation_breaks_dataset.ipynb, sections 3 to 7).
+To add a cohort to every notebook, add its project to COHORTS: it only has to be in trials.parquet (see
+fixation_breaks_dataset.ipynb, sections 3 to 7).
 """
 
+import functools
 import os
 
 # one thread: these fits are small, and with many threads they are 20 times slower (it must be set before numpy)
@@ -23,10 +24,12 @@ COHORTS = {  # project: name in the figures
     "COT_unilateral_sound_data": "Unilateral sound (ACV)",
     "frequency_vs_locationPureTone_data": "Frequency project",
 }
-LAGS = 10  # previous trials kept by load()
+DEFAULT = "COT_cannula_GAD2_data"
+LAGS = 15  # previous trials kept by load()
 
 # How the task makes the sound. Not choices of the analysis: do not change them
-TONE_STEP, SOUND_START, POSITIONS = 0.02, 0.05, 25
+TONE_STEP, SOUND_START, POSITIONS, FREQUENCIES = 0.02, 0.05, 25, 12
+EARLY_POSITIONS = 8  # the tones of the first 160 ms, used for the breaks
 
 BLUE, ORANGE, GREEN, GREY, INK = "#2a78d6", "#eb6834", "#1baf7a", "#c9c8c4", "#5f5e5a"
 COHORT_COLORS = dict(zip(COHORTS, [BLUE, ORANGE, GREEN, "#8a5cd1", "#c43c7a"]))
@@ -34,6 +37,17 @@ STYLE = {"axes.spines.top": False, "axes.spines.right": False, "font.size": 10, 
          "axes.titlesize": 10, "axes.titlelocation": "left", "legend.frameon": False}
 
 
+def cohort_from_arguments(mo):
+    """The cohort given as `-- --cohort PROJECT` when the notebook is run as a script or exported; else DEFAULT."""
+    project = mo.cli_args().get("cohort") or DEFAULT
+    if project not in COHORTS:
+        raise ValueError(f"{project} is not in COHORTS (common.py)")
+    return project
+
+
+# ---------------------------------------------------------------------------
+# Fits
+# ---------------------------------------------------------------------------
 def model(x, y):
     return LogisticRegression(solver="newton-cholesky", max_iter=200).fit(np.asarray(x, float), y)
 
@@ -52,11 +66,47 @@ def score(x, y, sessions, folds=5):
     return 1000 * np.where(y, np.log2(p), np.log2(1 - p)).mean()
 
 
+def mice_of(trials, min_trials=0):
+    """{mouse: positions of its trials}."""
+    groups = trials.groupby("subject", observed=True).indices
+    return {m: i for m, i in sorted(groups.items()) if len(i) >= min_trials}
+
+
+def weights_by_mouse(x, y, mice, n, use=None, min_trials=50):
+    """
+    Weights of the first n columns of x for each mouse (rows), in the trials `use`. NaN for a mouse with fewer than
+    min_trials of them, or with only one outcome.
+    """
+    use = np.ones(len(y), bool) if use is None else use
+    rows = []
+    for i in mice.values():
+        j = i[use[i]]
+        enough = len(j) >= min_trials and 0 < np.sum(y[j]) < len(j)
+        rows.append(fit(x[j], y[j])[:n] if enough else np.full(n, np.nan))
+    return np.array(rows)
+
+
+def score_by_mouse(x, y, mice, sessions, use=None):
+    """score() of each mouse."""
+    use = np.ones(len(y), bool) if use is None else use
+    return np.array([score(x[i[use[i]]], y[i[use[i]]], sessions[i[use[i]]]) for i in mice.values()])
+
+
+def residuals(x, groups):
+    """x minus its mean in each group (e.g. the trials of the same mouse, side and difficulty)."""
+    x = np.asarray(x, float)
+    flat = pd.DataFrame(x.reshape(len(x), -1))
+    return (flat - flat.groupby(np.asarray(groups)).transform("mean")).to_numpy().reshape(x.shape)
+
+
 def heard(seconds):
     """Which tone positions had started after `seconds` in the center (trials x positions)."""
     return SOUND_START + TONE_STEP * np.arange(POSITIONS)[None, :] < np.asarray(seconds)[:, None]
 
 
+# ---------------------------------------------------------------------------
+# Data
+# ---------------------------------------------------------------------------
 def history(table, lags=LAGS):
     """
     Choice (1 left, -1 right, 0 none) and reward of each of the previous trials of the same session
@@ -87,37 +137,75 @@ def load(project):
       from there, so that 0 is an average sound, with no evidence for either side.
     - choice_1 ... and reward_1 ...: the choice (1 left, -1 right, 0 none, NaN no trial) and the reward of the
       previous trials of the session (from all the trials of the project, not only these).
+    - n_0 ... n_11: tones of each frequency in the whole sound; early_0 ... early_11: in its first 160 ms.
+    - loudness: mean level of the tones of the trial (dB); low_louder: dB above that mean, added over the low tones.
+    - session_key: one value per session; completed_hold: the duration of the completed hold.
     """
     trials = pd.read_parquet(FOLDER / "trials.parquet")
     trials["row"] = np.arange(len(trials))
     trials = trials[trials["project"].eq(project)].reset_index(drop=True)
     choices, rewards = history(trials)
-    for lag in range(LAGS):
-        trials[f"choice_{lag + 1}"], trials[f"reward_{lag + 1}"] = choices[:, lag], rewards[:, lag]
+    past = {f"choice_{lag + 1}": choices[:, lag] for lag in range(LAGS)} | {f"reward_{lag + 1}": rewards[:, lag] for lag in range(LAGS)}
+    trials = pd.concat([trials, pd.DataFrame(past)], axis=1)
     keep = (trials["use"] & trials["stimulus_modality"].eq("auditory-cot")
             & trials["first_choice"].isin(["left", "right"])).to_numpy()
     trials = trials[keep].reset_index(drop=True)
     tones = np.load(FOLDER / "tones.npy", mmap_mode="r")
-    low, high = np.zeros((2, len(trials), POSITIONS), np.int8)
-    complete = np.zeros(len(trials), bool)
-    for start in range(0, len(trials), 50_000):  # in parts, to use little memory
+    n = len(trials)
+    low, high = np.zeros((2, n, POSITIONS), np.int8)
+    counts, early = np.zeros((2, n, FREQUENCIES), np.int8)
+    loudness, low_louder = np.zeros((2, n), np.float32)
+    complete = np.zeros(n, bool)
+    for start in range(0, n, 50_000):  # in parts, to use little memory
         part = slice(start, start + 50_000)
         levels = np.asarray(tones[trials["row"].to_numpy()[part]], np.float32)
         complete[part] = ~np.isnan(levels).any(axis=(1, 2))
         on = np.nan_to_num(levels) > 0
         low[part], high[part] = on[:, :6].sum(1), on[:, 6:].sum(1)
+        counts[part], early[part] = on.sum(2), on[:, :, :EARLY_POSITIONS].sum(2)
+        with np.errstate(invalid="ignore"):
+            loudness[part] = np.nanmean(np.where(on, levels, np.nan), axis=(1, 2))
+        low_louder[part] = np.where(on, levels - loudness[part][:, None, None], 0)[:, :6].sum((1, 2))
+    trials = pd.concat([trials, pd.DataFrame(counts, columns=[f"n_{k}" for k in range(FREQUENCIES)]),
+                        pd.DataFrame(early, columns=[f"early_{k}" for k in range(FREQUENCIES)])], axis=1)
+    trials["loudness"], trials["low_louder"] = loudness, low_louder
     trials, low, high = trials[complete].reset_index(drop=True), low[complete], high[complete]
     holds = np.load(FOLDER / "holds.npy")[trials["row"].to_numpy()]
+    trials["session_key"] = trials["date"].astype(str) + trials["session"].astype(str)
+    trials["completed_hold"] = holds[np.arange(len(trials)), np.minimum(trials["breaks"].fillna(0).astype(int), holds.shape[1] - 1)]
     # each mouse's weights: tones minus their mean in the trials of the same side and difficulty
     group = trials["subject"].astype(str) + trials["difficulty"].astype(str) + trials["correct_side"].astype(str)
-    counts = pd.DataFrame({"low": low.sum(1), "high": high.sum(1)}, dtype=float)
-    counts -= counts.groupby(group.to_numpy()).transform("mean")
+    tone_counts = pd.DataFrame({"low": low.sum(1), "high": high.sum(1)}, dtype=float)
+    tone_counts -= tone_counts.groupby(group.to_numpy()).transform("mean")
     conditions = pd.get_dummies(trials["difficulty"].astype(str) + trials["correct_side"].astype(str)).to_numpy(float)
     left = trials["first_choice"].eq("left").to_numpy()
-    for _, i in trials.groupby("subject", observed=True).groups.items():
-        trials.loc[i, ["w_low", "w_high"]] = fit(np.c_[counts.to_numpy()[i], conditions[i]], left[i])[:2]
+    for _, i in trials.groupby("subject", observed=True).indices.items():
+        trials.loc[i, ["w_low", "w_high"]] = fit(np.c_[tone_counts.to_numpy()[i], conditions[i]], left[i])[:2]
         trials.loc[i, ["mean_low", "mean_high"]] = low[i].mean(), high[i].mean()  # tones per position, on average
     return trials, low, high, holds
+
+
+def tones_of(trials):
+    """Every tone of these trials: True / False, trials x frequencies x positions (only for the analyses that need it)."""
+    return np.nan_to_num(np.load(FOLDER / "tones.npy", mmap_mode="r")[trials["row"].to_numpy()]) > 0
+
+
+def frequencies():
+    """The 12 frequencies, in kHz (low to high)."""
+    return np.loadtxt(FOLDER / "frequencies.csv") / 1000
+
+
+def for_kernels(trials, low, high, holds, min_trials=3000, min_sessions=5):
+    """
+    The trials for the kernels and the choice models: only the hold that the cohort asks for most often (a
+    different hold changes the kernel), a side choice in the trial before, and mice with enough trials and sessions.
+    """
+    hold = trials["holding_time"].round(3)
+    keep = hold.eq(hold.mode()[0]) & trials["choice_1"].isin([1, -1])
+    per_mouse = trials[keep].groupby("subject", observed=True)
+    keep &= per_mouse["date"].transform("nunique").ge(min_sessions) & per_mouse["date"].transform("size").ge(min_trials)
+    keep = keep.to_numpy()
+    return trials[keep].reset_index(drop=True), low[keep], high[keep], holds[keep]
 
 
 def evidence(trials, low, high, positions):
@@ -128,3 +216,16 @@ def evidence(trials, low, high, positions):
     w_low, w_high = trials["w_low"].to_numpy()[:, None], trials["w_high"].to_numpy()[:, None]
     m_low, m_high = trials["mean_low"].to_numpy()[:, None], trials["mean_high"].to_numpy()[:, None]
     return ((w_low * (low - m_low) + w_high * (high - m_high)) * positions).sum(1)
+
+
+def lines(ax, x, w, color=BLUE, label=None, each=True):
+    """Each mouse as a thin line, and the mean."""
+    if each:
+        ax.plot(x, np.asarray(w).T, color=GREY, lw=0.8, zorder=1)
+    ax.plot(x, np.nanmean(np.asarray(w), 0), color=color, lw=2.5, label=label, zorder=3)
+
+
+@functools.lru_cache(maxsize=None)
+def cached_load(project):
+    """load(), kept in memory: for the sections that go through every cohort. Do not change what it returns."""
+    return load(project)

@@ -3,9 +3,9 @@
 Working plan, started 2026-12-11. Everything of this project is in this folder (`choices_and_fixation_breaks/`):
 
 - `fixation_breaks_dataset.ipynb`: the data (only sessions from 25 July 2026, when the sound bug was fixed), saved in `~/asta_test/fixation_breaks_post_fix/`.
-- `choices_and_fixation_breaks.ipynb`: kernels, history and breaks (GAD2).
-- `high_tones.ipynb`: why most GAD2 mice ignore the high tones.
-- `changes_of_mind.ipynb`: leaving early and changing their mind after a break, in every cohort.
+- `choices.py` (marimo): kernels, history, the simplest good model of the choices, and the high tones (merged from `choices_and_fixation_breaks.ipynb` and `high_tones.ipynb`, 14 December).
+- `breaks.py` (marimo): the fixation breaks, leaving early and the changes of mind (merged from the breaks sections of `choices_and_fixation_breaks.ipynb` and `changes_of_mind.ipynb`).
+- Both run for any cohort of `COHORTS`: choose it in the notebook (`marimo edit choices.py`), or `marimo export html choices.py -o out.html -- --cohort PROJECT`. `exports/` has the HTML of the GAD2 cohort, with the figures.
 - `choice_models.py`: which simple GLM explains the choices (run it as a script).
 - `common.py`: the code shared by the notebooks (`COHORTS`, loading a cohort, fits). To add a cohort, add it there.
 - `screenshots/`: how the new plots look in the reports and the explorer.
@@ -16,7 +16,7 @@ Update the status of each step as we go.
 
 Dataset: 1.4 million trials, 21 mice, with every tone of every trial.
 
-Results so far, in the 9 GAD2 mice (`choices_and_fixation_breaks.ipynb`, 11 December 2026):
+Results so far, in the 9 GAD2 mice (now in `choices.py` and `breaks.py`; 11 December 2026):
 
 - **8 of 9 mice only use the low tones** ("many low tones: right, few: left"). High tones have no weight, except in NUO058. Same in two boxes. Use low and high tones separately in every model.
 - **The kernel follows the moment of leaving.** The weight is highest 70-80 ms before they leave. The first tones also count.
@@ -40,8 +40,8 @@ Mice: 9 from COT_cannula_GAD2 (0.3 s hold, trained). Confirm in NUO066-070 and i
 - [x] More trials back, all the attempts, loudness, each frequency. The 60 ms delay is fine (checked by the user). Only breaks after 200 ms (decided 11 December).
 - [ ] Add the time in the session. Then repeat in NUO066-070 (not run yet, to keep it a fair test).
 - [x] Do they hear the high tones? Settled: see "Why the high tones are ignored" below.
-- [x] Changes of mind after a break, in every cohort (`changes_of_mind.ipynb`).
-- [x] Changes of mind by break number, the mismatch between the evidence before the break and the new evidence, and the changes to the wrong side (`changes_of_mind.ipynb`, 14 December).
+- [x] Changes of mind after a break, in every cohort (`breaks.py`).
+- [x] Changes of mind by break number, the mismatch between the evidence before the break and the new evidence, and the changes to the wrong side (`breaks.py`, 14 December).
 - Changes of mind, to test next:
   - [ ] Do they learn from the unrewarded side poke? In the next trial, does a change of mind (or a poke without reward) change the weight of the last choice?
   - [ ] Do the drugs (MK-801, muscimol) change how often they change their mind, or its rules (the weights of the evidence before and after the break)?
@@ -69,7 +69,7 @@ Known (14 December): every tone, 5 to 40 kHz, gets its gain from the **1 kHz cal
 3. **Task changes (mice are training now):** a few probe trials with only high tones and no low ones, or only low ones; the calibration of the cloud sounds per octave.
 4. If needed: hearing tests (ABR) in a few mice.
 
-Done 14 December (`high_tones.ipynb`):
+Done 14 December (`choices.py`, section 9):
 - The frequency project mice (young, village02) use both octaves up to 40 kHz; the unilateral mice (village06) use high tones up to ~31 kHz, less at 35-40 kHz. So high tones can be heard and used.
 - In the GAD2 mice the high tones change nothing: not the choice, the breaks, the reaction time or the time they stay, and not even in the louder trials.
 - GAD2 mice learned the tones mostly after the sound fix (weights small before, the low ones grow from July to October); the high ones never come in, except in NUO058.
@@ -80,11 +80,16 @@ Done 14 December (`high_tones.ipynb`):
 
 Step by step, each model must predict held-out sessions better than the one before, in each mouse.
 
-- [x] **The simplest good GLM** (`choice_models.py`, 14 December, three cohorts, held-out sessions): a bias, the sound, and the **last rewarded choice**.
+- [x] **The simplest good GLM** (`choices.py` section 8 and `choice_models.py`, 14 December, three cohorts, held-out sessions): a bias, the sound, and the **last rewarded choice**.
   - History is worth the most after the sound (GAD2: +50 thousandths of a bit per trial). The last rewarded choice gives almost all of it; the last unrewarded choice adds 0.5, a slow trace 1 to 2. "Previous choice" without splitting by reward is worse (GAD2: -7), so keep the reward split, but the unrewarded column itself can go.
   - Sound: low and high counts (2 weights) are almost as good as anything else; 3 time windows (0-100, 100-200, 200-500 ms) add 0 to 4; 50 time weights add nothing on new sessions.
   - Better still: the side x difficulty of the trial (6 columns, the psychometric curve) plus the low and high tones as fluctuations around it (GAD2 +10 over the raw counts, frequency project +12).
-  - The tones that play **after** they leave the center still change the choice, as much as or more than the ones before (the sound keeps playing on the way to the port).
+  - Tones after leaving the center: the kernel lined up with the moment of leaving peaks about 100 ms before leaving, is about a fifth of the peak in the first 80 ms after leaving, and near 0 after 100 ms. A small tail, not "as much as before" (that first claim came from summing all the positions with one weight). The sound keeps playing on the way to the port, so it is possible, but the user rarely sees them change direction: check it.
+- [ ] **Do they use the sound on the way to the port? Trials, then videos.**
+  1. Check the tail is real: the same kernel with the leaving time measured from the video, and in trials where the mouse leaves fast (no time to hear more) vs slow.
+  2. Score each trial by how much the late tones could have mattered: the log odds from the tones after leaving (kernel weights x tones), and whether they point against the tones before leaving. "Conflict" trials: the late tones point to the other side.
+  3. In conflict trials, split by the choice: followed the late tones or the early ones. With the model, each trial gets the probability that its choice was set by the late tones (likelihood with and without them).
+  4. Compare their video trajectories (DeepLabCut, tracking-analysis): path curvature, a turn in the middle of the run, speed, time to the port. If the late tones are used, trials that followed them should show more mid-run turns than those that followed the early tones.
 - [ ] GLM, to add: loudness, break in this trial; and the same with the GLM-HMM (section 7).
 - [x] Temporal, frequency and loudness kernels, the 300 combinations, and the kernel by leaving time.
 - [ ] GLM-HMM: are there engaged, biased and disengaged states? Do the breaks change with the state? See section 7 for the full plan.

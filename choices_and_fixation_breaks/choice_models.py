@@ -31,7 +31,7 @@ def regressors(trials, low, high, holds):
     choice = trials[[f"choice_{k}" for k in range(1, LAGS + 1)]].fillna(0).to_numpy()
     reward = trials[[f"reward_{k}" for k in range(1, LAGS + 1)]].to_numpy(bool)
     rewarded, unrewarded = choice[:, :1] * reward[:, :1], choice[:, :1] * ~reward[:, :1]
-    trace = (choice[:, 1:] @ np.exp(-np.arange(LAGS - 1) / 5))[:, None]  # choices 2 to 10 back, the older the weaker
+    trace = (choice[:, 1:10] @ np.exp(-np.arange(9) / 5))[:, None]  # choices 2 to 10 back, the older the weaker
     history = {
         "none": np.zeros((n, 1)),
         "previous choice": choice[:, :1],
@@ -50,7 +50,12 @@ def regressors(trials, low, high, holds):
 
 
 def compare(project):
-    trials, low, high, holds = load(project)
+    """compare_loaded for a cohort of COHORTS."""
+    return compare_loaded(*load(project), COHORTS[project])
+
+
+def compare_loaded(trials, low, high, holds, cohort):
+    """The gain of every model for each mouse with at least 3000 trials (a table: mouse, family, model, gain)."""
     side_difficulty, stimulus, history, fluctuations = regressors(trials, low, high, holds)
     condition = (trials["difficulty"].astype(str) + trials["correct_side"].astype(str)).to_numpy()
     left = trials["first_choice"].eq("left").to_numpy()
@@ -75,7 +80,7 @@ def compare(project):
             centred = np.zeros(x.shape)
             centred[i] = pd.DataFrame(x[i]).groupby(condition[i]).transform(lambda v: v - v.mean()).to_numpy()
             gain("side x difficulty (with the last trial)", f"+ {name}", side_difficulty, history[best_history], centred)
-    return pd.DataFrame(rows, columns=["mouse", "family", "model", "gain"]).assign(cohort=COHORTS[project])
+    return pd.DataFrame(rows, columns=["mouse", "family", "model", "gain"]).assign(cohort=cohort)
 
 
 if __name__ == "__main__":
