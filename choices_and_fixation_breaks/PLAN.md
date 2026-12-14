@@ -6,6 +6,8 @@ Working plan, started 2026-12-11. Everything of this project is in this folder (
 - `choices_and_fixation_breaks.ipynb`: kernels, history and breaks (GAD2).
 - `high_tones.ipynb`: why most GAD2 mice ignore the high tones.
 - `changes_of_mind.ipynb`: leaving early and changing their mind after a break, in every cohort.
+- `choice_models.py`: which simple GLM explains the choices (run it as a script).
+- `common.py`: the code shared by the notebooks (`COHORTS`, loading a cohort, fits). To add a cohort, add it there.
 - `screenshots/`: how the new plots look in the reports and the explorer.
 
 Update the status of each step as we go.
@@ -26,9 +28,9 @@ Results so far, in the 9 GAD2 mice (`choices_and_fixation_breaks.ipynb`, 11 Dece
 
 - **High tones: settled** (14 December): the age and genetic background of the GAD2 mice; the younger mice use both octaves. The speakers will be calibrated soon; no more work on it here.
 - **Leaving early:** a clear beginning of the sound makes them leave sooner (mostly in easy trials); within the hard trials only a small inverted V (5 to 15 ms longer when ambiguous) in the three cohorts.
-- **Changes of mind:** after half of the breaks they poke a side port, following the tones heard before the break. 6 to 20% of those pokes are followed by the other choice, three quarters of them fixing a wrong poke. They change when the evidence before the break was weak, when the new evidence goes against the poke, when they stay away longer, and less when the poke was the last rewarded side. The same in the three cohorts.
+- **Changes of mind:** after half of the breaks they poke a side port, following the tones heard before the break. 6 to 20% of those pokes are followed by the other choice, three quarters of them fixing a wrong poke; about the same after the first break or a later one. They change when the poke went against the tones heard before the break and the new tones also point the other way, after more time away, and less when the last reward was on the poked side. Changes to the wrong side come with long final holds (hesitation). The same in the three cohorts.
 
-How the sound is made: a 30 ms tone starts every 20 ms, 25 positions. `ambiguous_beginning_time` was never passed to `cloud_of_tones_matrices` until the fix of 14 December (committed to `hmv_claude` of auditory-task-python, not deployed yet).
+How the sound is made: a 30 ms tone starts every 20 ms, 25 positions. `ambiguous_beginning_time` is in the settings since 2025-05-05 but was never passed to `cloud_of_tones_matrices`: no mouse ever heard an ambiguous beginning. Fixed on 14 December (auditory-task-python 78ce494, `hmv_claude`, not deployed yet); recorded in lecilab `data_format_changes` (section 5, `AMBIGUOUS_BEGINNING_SINCE`: set it when the fix is deployed).
 
 ## 1. Fixation breaks (first analysis)
 
@@ -39,7 +41,11 @@ Mice: 9 from COT_cannula_GAD2 (0.3 s hold, trained). Confirm in NUO066-070 and i
 - [ ] Add the time in the session. Then repeat in NUO066-070 (not run yet, to keep it a fair test).
 - [x] Do they hear the high tones? Settled: see "Why the high tones are ignored" below.
 - [x] Changes of mind after a break, in every cohort (`changes_of_mind.ipynb`).
-- [ ] Changes of mind, next: do they learn from the unrewarded poke (next trial)? Do drugs change them? Are they more common in some states?
+- [x] Changes of mind by break number, the mismatch between the evidence before the break and the new evidence, and the changes to the wrong side (`changes_of_mind.ipynb`, 14 December).
+- Changes of mind, to test next:
+  - [ ] Do they learn from the unrewarded side poke? In the next trial, does a change of mind (or a poke without reward) change the weight of the last choice?
+  - [ ] Do the drugs (MK-801, muscimol) change how often they change their mind, or its rules (the weights of the evidence before and after the break)?
+  - [ ] In the GLM-HMM: are changes of mind more common in some states?
 - [ ] Leaving early: separate confidence from loudness, with the evidence of the high tones only, in NUO058 and the frequency project.
 - [x] Is a break a decision already made? First answer: it looks like it.
 - [ ] Are they more accurate after a break because they were sure, or because they hear the sound again? Compare trials with the same total sound heard. Each attempt plays the same sound from the start.
@@ -74,7 +80,12 @@ Done 14 December (`high_tones.ipynb`):
 
 Step by step, each model must predict held-out sessions better than the one before, in each mouse.
 
-- [ ] GLM: low tones, high tones, loudness, side bias, last choice (rewarded / not rewarded), slow trace of past choices, break in this trial. First version done.
+- [x] **The simplest good GLM** (`choice_models.py`, 14 December, three cohorts, held-out sessions): a bias, the sound, and the **last rewarded choice**.
+  - History is worth the most after the sound (GAD2: +50 thousandths of a bit per trial). The last rewarded choice gives almost all of it; the last unrewarded choice adds 0.5, a slow trace 1 to 2. "Previous choice" without splitting by reward is worse (GAD2: -7), so keep the reward split, but the unrewarded column itself can go.
+  - Sound: low and high counts (2 weights) are almost as good as anything else; 3 time windows (0-100, 100-200, 200-500 ms) add 0 to 4; 50 time weights add nothing on new sessions.
+  - Better still: the side x difficulty of the trial (6 columns, the psychometric curve) plus the low and high tones as fluctuations around it (GAD2 +10 over the raw counts, frequency project +12).
+  - The tones that play **after** they leave the center still change the choice, as much as or more than the ones before (the sound keeps playing on the way to the port).
+- [ ] GLM, to add: loudness, break in this trial; and the same with the GLM-HMM (section 7).
 - [x] Temporal, frequency and loudness kernels, the 300 combinations, and the kernel by leaving time.
 - [ ] GLM-HMM: are there engaged, biased and disengaged states? Do the breaks change with the state? See section 7 for the full plan.
   - Use the lab's package `glmhmmt` (`~/Github/glmhmmt`): `fit_glmhmm(y, X, session_ids, U=..., num_states=..., cv_folds=...)`. It takes arrays and leaves out whole sessions. With `U` (the GLM-HMM-T) we can ask what moves a mouse from one state to another: last reward, a break, the drug.
@@ -118,7 +129,7 @@ Step by step, each model must predict held-out sessions better than the one befo
 
 Asked 11 December: choose the most informative plots, and add them to lecilab. One mouse in its report, the cohort in the overview.
 
-- [x] 14 December (not committed): **choices by number of low and high tones** (the user's favourite), with all the hard trials of a mouse.
+- [x] 14 December (committed): **choices by number of low and high tones** (the user's favourite), with all the hard trials of a mouse.
   - lecilab: `metrics.sound.tone_counts`, `metrics.sound.choices_by_tone_counts`, `plots.choices_by_tone_counts_plot`; a panel in the training history (`figures.panels.choices_by_tones`); `reports.overview.tone_choices_figure` (a plot per mouse); `models.kernels` (`frequency_kernel`, `temporal_kernel`); gallery, tutorial, docs, tests.
   - village-report-generator: a cell in the overview of the template.
   - behavior-data-visualizer: `figures.tones_figure`, next to the psychometric curve (all the hard trials until the chosen day).
