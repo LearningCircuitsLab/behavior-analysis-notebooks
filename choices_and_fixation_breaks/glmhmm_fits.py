@@ -18,6 +18,7 @@ Everything is written to FOLDER (common.py):
 - `glmhmm_drugs.csv`, `glmhmm_drug_states.parquet`: the same for the injection sessions.
 """
 
+import subprocess
 import sys
 import time
 
@@ -133,38 +134,76 @@ def one_state(y, X, sessions, folds=FOLDS):
     return rows
 
 
-def states():
-    """1 to 4 states for each mouse, scored on held-out sessions."""
+PARTS = FOLDER / "glmhmm_parts"  # one set of files per mouse, so a run can be resumed
+
+
+def states(mouse=None):
+    """
+    1 to 4 states for one mouse, scored on held-out sessions, written to PARTS.
+
+    Without a mouse it runs each one in **its own process**: jax keeps every compiled program it makes, and the
+    shapes change from mouse to mouse, so one process for all of them runs out of memory half way through.
+    """
+    if mouse is None:
+        trials = for_kernels(*cached_load(PROJECT))[0]
+        PARTS.mkdir(exist_ok=True)
+        for name in sorted(trials["subject"].unique()):
+            if (PARTS / f"scores_{name}.csv").exists():
+                print(f"{name}: already done", flush=True)
+                continue
+            print(f"=== {name}", flush=True)
+            subprocess.run([sys.executable, __file__, "states", name], check=True)
+        return merge()
+
     from glmhmmt import fit_glmhmm
 
     trials, low, high, holds = for_kernels(*cached_load(PROJECT))
-    scores, weights, assignments = [], [], []
-    for mouse, rows in sorted(trials.groupby("subject", observed=True).indices.items()):
-        y, X, sessions = design(trials.iloc[rows], low[rows], high[rows])
-        scores += [{"subject": mouse} | row for row in one_state(y, X, sessions)]
-        for k in STATES:
-            started = time.time()
-            fit = fit_glmhmm(y=y, X=X, session_ids=sessions, num_states=k, num_classes=2, emission_names=NAMES,
-                             n_restarts=RESTARTS, num_iters=ITERS, cv_folds=FOLDS, seed=0, verbose=False)
-            for fold in fit.cv_metrics:
-                scores.append({"subject": mouse, "states": k, "fold": fold.fold_index,
-                               "held_out": fold.test_log_likelihood_per_trial,
-                               "held_out_accuracy": fold.test_accuracy,
-                               "training": fold.training_log_likelihood_per_trial, "trials": fold.test_trial_count})
-            occupancy, dwell = dwell_and_occupancy(fit, sessions)
-            for s, row in enumerate(weights_of(fit)):
-                weights.append({"subject": mouse, "states": k, "state": s, "occupancy": occupancy[s],
-                                "dwell": dwell[s]} | dict(zip(NAMES, row)))
-            assignments.append(pd.DataFrame(
-                {"row": trials["row"].to_numpy()[rows], "subject": mouse, "states": k,
-                 "state": np.argmax(fit.smoothed_state_probs, 1),
-                 "certainty": fit.smoothed_state_probs.max(1)}))
-            print(f"{mouse} {k} states: {time.time() - started:.0f}s, held out "
-                  f"{np.mean([f.test_log_likelihood_per_trial for f in fit.cv_metrics]):.4f}", flush=True)
-    pd.DataFrame(scores).to_csv(FOLDER / "glmhmm_scores.csv", index=False)
-    pd.DataFrame(weights).to_csv(FOLDER / "glmhmm_weights.csv", index=False)
-    pd.concat(assignments).to_parquet(FOLDER / "glmhmm_states.parquet", index=False)
-    print("->", FOLDER / "glmhmm_scores.csv")
+    rows = np.flatnonzero(trials["subject"].eq(mouse).to_numpy())
+    trials, low, high = trials.iloc[rows], low[rows], high[rows]
+    del holds
+    y, X, sessions = design(trials, low, high)
+    scores = [{"subject": mouse} | row for row in one_state(y, X, sessions)]
+    weights, assignments = [], []
+    for k in STATES:
+        started = time.time()
+        fit = fit_glmhmm(y=y, X=X, session_ids=sessions, num_states=k, num_classes=2, emission_names=NAMES,
+                         n_restarts=RESTARTS, num_iters=ITERS, cv_folds=FOLDS, seed=0, verbose=False)
+        for fold in fit.cv_metrics:
+            scores.append({"subject": mouse, "states": k, "fold": fold.fold_index,
+                           "held_out": fold.test_log_likelihood_per_trial,
+                           "held_out_accuracy": fold.test_accuracy,
+                           "training": fold.training_log_likelihood_per_trial, "trials": fold.test_trial_count})
+        occupancy, dwell = dwell_and_occupancy(fit, sessions)
+        for s, row in enumerate(weights_of(fit)):
+            weights.append({"subject": mouse, "states": k, "state": s, "occupancy": occupancy[s],
+                            "dwell": dwell[s]} | dict(zip(NAMES, row)))
+        assignments.append(pd.DataFrame(
+            {"row": trials["row"].to_numpy(), "subject": mouse, "states": k,
+             "state": np.argmax(fit.smoothed_state_probs, 1),
+             "certainty": fit.smoothed_state_probs.max(1)}))
+        print(f"{mouse} {k} states: {time.time() - started:.0f}s, held out "
+              f"{np.mean([f.test_log_likelihood_per_trial for f in fit.cv_metrics]):.4f}", flush=True)
+        import jax
+        jax.clear_caches()
+    PARTS.mkdir(exist_ok=True)
+    pd.DataFrame(weights).to_csv(PARTS / f"weights_{mouse}.csv", index=False)
+    pd.concat(assignments).to_parquet(PARTS / f"states_{mouse}.parquet", index=False)
+    pd.DataFrame(scores).to_csv(PARTS / f"scores_{mouse}.csv", index=False)  # last: it marks the mouse as done
+
+
+def merge():
+    """Put the per-mouse files of PARTS together into the three files that `states.py` reads."""
+    for name, pattern, reader, writer in [
+        ("glmhmm_scores.csv", "scores_*.csv", pd.read_csv, "csv"),
+        ("glmhmm_weights.csv", "weights_*.csv", pd.read_csv, "csv"),
+        ("glmhmm_states.parquet", "states_*.parquet", pd.read_parquet, "parquet"),
+    ]:
+        parts = sorted(PARTS.glob(pattern))
+        if not parts:
+            continue
+        table = pd.concat([reader(p) for p in parts], ignore_index=True)
+        (table.to_csv(FOLDER / name, index=False) if writer == "csv" else table.to_parquet(FOLDER / name, index=False))
+        print(f"{len(parts)} mice -> {FOLDER / name}")
 
 
 def drugs(k=3):
@@ -203,4 +242,5 @@ def drugs(k=3):
 
 if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else "recover"
-    {"recover": recover, "states": states, "drugs": drugs}[what]()
+    extra = sys.argv[2:]
+    {"recover": recover, "states": states, "drugs": drugs, "merge": merge}[what](*extra)
