@@ -4,6 +4,7 @@ Working plan, started 2026-12-11. Everything of this project is in this folder (
 
 - `fixation_breaks_dataset.ipynb`: the data (only sessions from 25 July 2026, when the sound bug was fixed), saved in `~/asta_test/fixation_breaks_post_fix/`.
 - `choices.py` (marimo): kernels, history, the simplest good model of the choices, and the high tones (merged from `choices_and_fixation_breaks.ipynb` and `high_tones.ipynb`, 14 December).
+- `bouts.py` (marimo): working bouts, pauses and sessions, through the bout and the session, the alternation (section 7.1).
 - `breaks.py` (marimo): the fixation breaks, leaving early and the changes of mind (merged from the breaks sections of `choices_and_fixation_breaks.ipynb` and `changes_of_mind.ipynb`).
 - Both run for any cohort of `COHORTS`: choose it in the notebook (`marimo edit choices.py`), or `marimo export html choices.py -o out.html -- --cohort PROJECT`. `exports/` has the HTML of the GAD2 cohort, with the figures.
 - `choice_models.py`: which simple GLM explains the choices (run it as a script).
@@ -152,8 +153,9 @@ Asked 11 December: choose the most informative plots, and add them to lecilab. O
 The idea (user, 14 December): Pillow's work (Ashwood 2022, Bolkan 2022) finds that mice switch between an **engaged** state (driven by the stimulus) and **disengaged** states (driven by history, or biased). This is clearest in head-fixed mice, which are forced to respond. A freely moving mouse that disengages can simply stop starting trials, so the states may look different: an **automatic** versus a **goal-directed** way of doing trials, and **working bouts** with rests between them.
 
 1. **Working bouts (no model needed, first):**
-   - [ ] Define a bout: trials separated by less than X s (choose X from the distribution of the time between trials; check a few values). Per mouse and session: bout length, rest length, trials per hour, time of day.
-   - [ ] How accuracy, breaks, history and the tone weights change within a bout (first trials against last trials).
+   - [x] 15 December, `bouts.py` (GAD2): **the sessions are the big bouts** (42 min median; 3 in 4 end because the mouse leaves; rests of 7.6 h are set by the refractory period). Within sessions, pauses > 30 s are rare (about 4 per session) and **follow errors**: 3.6% of the wrong trials against 0.3% of the correct ones, the same at every difficulty (the missing reward). They also **leave the session after errors** (last 5 trials, hard: 0.44 against 0.63 when the session reaches the maximum). Start of a bout: more breaks, weaker effect of the last reward. Through the session: fewer trials per minute, a few more breaks, a slightly stronger sound weight. Repeat 90% against alternate 72-75%, with no periodic return seen with a 40-trial window.
+   - Note: a trial starts before the center poke, so a pause sits inside the trial after it (checked in the raw data).
+   - [ ] The same in the other cohorts.
    - [ ] **MK-801 against saline:** the user's result is that in freely moving mice MK-801 does not change accuracy but shortens the working bouts (head-fixed mice go more to the disengaged state). Reproduce it with the GAD2 MK-801 sessions: bout length, rest length, accuracy within bouts. Write the prediction before looking (section 3).
 2. **GLM-HMM on the choices** (`glmhmmt`, `glmhmm` environment):
    - [ ] Inputs: low tones, high tones, loudness, last choice rewarded and not rewarded, slow trace, bias. 1 to 4 states, held-out sessions; simulate and recover first.
