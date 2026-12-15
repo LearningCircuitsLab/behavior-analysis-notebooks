@@ -40,6 +40,7 @@ def _(mo):
     7. The sound through the trial (temporal kernel)
     8. Everything together, against the predictions
     9. **The three preparations, one at a time**
+    10. **The sessions with no injection**
 
     **How everything is compared.** Each mouse gives one value per drug, from all its sessions of that drug. The paired difference (MK-801 minus saline) is tested over the 9 mice with a **Wilcoxon signed-rank test**; with 9 mice the smallest possible p is 0.004, and 9 of 9 mice moving the same way gives p = 0.004. The plots show each mouse as a thin line between its two values.
     """)
@@ -512,7 +513,7 @@ def _(mo):
 
     Everything above pools the three MK-801 preparations, which is wrong: **mix3 is twice the dose** (0.02 mg/ml against 0.01), and mix1 and mix2 are the same dose from different people and months apart. Here each one is compared with the **saline sessions of the same weeks**, so the comparison is not carrying the mice's own changes over the months.
 
-    mix1 has 9 MK-801 sessions (1 or 2 per mouse, none in NUO058) and saline in only 3 of the 9 mice, so it gets no test: its column is there to be looked at, not read as a result.
+    mix1 has 9 MK-801 sessions (1 or 2 per mouse, none in NUO058) and saline in only 3 of the 9 mice, so it gets no test here: its column is there to be looked at, not read as a result. **Section 10 tests it against the `no injection` sessions of the same week instead, where it has 8 mice.**
     """)
     return
 
@@ -633,6 +634,85 @@ def _(mo):
     """)
     return
 
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## 10. The sessions with no injection, and what they rescue
+
+    The user asked (15 December) whether the manual sessions of the mix1 window might be saline sessions whose note the experimenter forgot to write. **They are not.** Every manual session of this cohort carries a note, and there is a third, explicit category:
+
+    | Note on a manual session | Sessions |
+    |---|---|
+    | `saline, IP, 0.9%, 0.01ml/g` | 102 |
+    | `mk801, IP, 0.01mg/ml, 0.01ml/g` | 93 |
+    | **`no injection`** | **71** |
+    | nothing at all | 3, of 1, 3 and 6 trials: sessions that were started and abandoned |
+
+    `problem_drug` marks exactly the 195 injected sessions and none of the others, so nothing has been mislabelled. What makes mix1 thin is the **schedule**, not the notes: on 25 July seven mice were given MK-801 and the following day those same seven were run **with no injection** rather than with saline. Only NUO057, NUO059 and NUO065 ever received saline in that window.
+
+    So the `no injection` sessions are a real, labelled, same-week, same-time-of-day baseline, handled exactly like the others but not injected. Two things come from them.
+    """)
+    return
+
+
+@app.cell
+def _(FOLDER, MIXES, PROJECT, mix_of, mo, np, pd, wilcoxon):
+    _g = pd.read_parquet(FOLDER / "trials.parquet")
+    _g = _g[_g["project"].eq(PROJECT) & ~_g["problem_stage"] & ~_g["problem_faulty_ports"]].copy()
+    _n = _g["note"].fillna("").astype(str).str.strip().str.lower()
+    _g["kind"] = np.select([_n.str.startswith("mk"), _n.str.startswith("saline"), _n.str.contains("no injection")],
+                           ["mk801", "saline", "none"], default="")
+    _g = _g[_g["kind"].ne("") & _g["run_mode"].eq("Manual")].copy()
+    _g["mix"] = mix_of(_g["date"])
+    _g["session_key"] = _g["subject"].astype(str) + " " + _g["date"].astype(str)
+    _g["minute"] = _g.groupby("session_key")["time_between_trials"].transform(lambda s: s.fillna(0).cumsum()) / 60
+    _ses = _g.groupby("session_key").agg(subject=("subject", "first"), kind=("kind", "first"), mix=("mix", "first"),
+                                         trials=("trial", "size"), minutes=("minute", "last")).reset_index()
+    _ses = _ses[_ses["trials"].ge(50)]  # the three abandoned sessions drop out here
+
+    def _row(mix, drug, base, name, src, col, how, percent=False, fmt="{:.3g}"):
+        table = (_ses if src == "session" else _g)
+        table = table[table["mix"].eq(mix) & table["kind"].isin([drug, base])]
+        t = table.groupby(["subject", "kind"])[col].agg(how).unstack().reindex(columns=[base, drug]).dropna()
+        t = t * (100 if percent else 1)
+        if len(t) < 3:
+            return f"{len(t)} mice"
+        d = t[drug] - t[base]
+        p = wilcoxon(d).pvalue if d.abs().sum() > 0 else np.nan
+        star = "**" if p < 0.05 else ""
+        return (f"{fmt.format(t[base].mean())} → {fmt.format(t[drug].mean())}, {star}p = {p:.3f}{star} "
+                f"({int((d > 0).sum())}/{len(t)})")
+
+    _measures = [("Session length (min)", "session", "minutes", "mean", False, "{:.1f}"),
+                 ("Trials per session", "session", "trials", "mean", False, "{:.0f}"),
+                 ("Reaction time, median (s)", "trial", "reaction_time", "median", False, "{:.3f}"),
+                 ("Time between trials, median (s)", "trial", "time_between_trials", "median", False, "{:.2f}"),
+                 ("Accuracy (%)", "trial", "correct", "mean", True, "{:.1f}"),
+                 ("Fixation breaks (%)", "trial", "fixation_break", "mean", True, "{:.1f}")]
+    _out = []
+    for _drug, _title in (("mk801", "MK-801 against no injection"), ("saline", "Saline against no injection")):
+        _head = f"**{_title}**\n\n| Measure | " + " | ".join(MIXES) + " |\n|---" + "|---" * len(MIXES) + "|\n"
+        _body = "\n".join("| " + _name + " | " + " | ".join(
+            _row(_mix, _drug, "none", _name, _src, _col, _how, _pct, _fmt) for _mix in MIXES) + " |"
+            for _name, _src, _col, _how, _pct, _fmt in _measures)
+        _out.append(_head + _body)
+    _c = pd.crosstab(_ses["mix"], _ses["kind"]).reindex(index=list(MIXES))
+    _counts = ("| Window | " + " | ".join(_c.columns) + " |\n|---" + "|---" * len(_c.columns) + "|\n"
+               + "\n".join("| " + _i + " | " + " | ".join(str(_v) for _v in _r) + " |" for _i, _r in _c.iterrows()))
+    mo.md("Manual sessions of at least 50 trials, in each window:\n\n" + _counts + "\n\n" + "\n\n".join(_out))
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    **1. mix1 can be tested after all, and it agrees.** Against its own `no injection` sessions the first preparation has 8 mice instead of 3, and the reaction time falls in **every one of them**: 0.269 → 0.238 s, p = 0.008. With mix2 (8 of 8, p = 0.008) and mix3 (9 of 9, p = 0.004) that is **25 of 25 mouse-windows in the same direction, across three preparations and two doses**. Nothing else is consistent: the session does not shorten in any window against this baseline (p = 0.31, 0.64, 0.43), and accuracy and breaks do not move.
+
+    **2. The injection itself does almost nothing.** Saline against no injection is flat on every measure in every window, with one exception (session length in mix2, 46.6 → 51.1 min, p = 0.039) which is the measure already known to be unstable here. So the handling and the needle are not what the MK-801 sessions are showing, and saline is a fair baseline.
+
+    **One caveat on this baseline.** In this schedule a `no injection` day is almost always the **day after** an MK-801 day (26 July follows 25 July, 20 August follows 19 August, 3 September follows 2 September, and so on). If MK-801 left anything behind a day later, it would make this baseline resemble the drug and work *against* finding a difference. The reaction-time effect appears anyway, so it survives a conservative control; but these sessions should not be used as a clean "untreated" baseline for anything subtle.
+    """)
+    return
 
 if __name__ == "__main__":
     app.run()
