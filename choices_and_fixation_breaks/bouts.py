@@ -544,6 +544,81 @@ def _(BLUE, GREY, ORANGE, mo, np, pd, plt, trials):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
+    **Does each mouse have its own period?** (user, 15 December) A period that differs between mice washes out when the sessions are pooled, so the autocorrelation is run again **per mouse**.
+
+    The trivial fall over the first 50 lags is the running window itself, so what is shown is the **real minus the shuffled** autocorrelation of the same sessions: a period is a bump above 0 at a lag longer than the window.
+
+    **The size of a bump means nothing on its own**, because it is the largest of many lags and the sessions are few. So six independent shuffles of the same sessions are made: three are averaged into the baseline that is subtracted, and the other three go through exactly the same statistic. They are a mouse with no period at all, measured with its amount of data, and the p is how often one of them reaches the real peak (0.25 is the smallest it can be with three). Lags past 300 are left out: there the two pieces of the session barely overlap and the estimate is wild.
+    """)
+    return
+
+
+@app.cell
+def _(GREY, mo, np, pd, plt, trials):
+    _WINDOW, _LAGS, _MIN, _STEP, _NULLS = 50, 400, 450, 5, 6
+
+    def _alternate_curve(group, shuffle=None):
+        _g = group.sample(frac=1, random_state=shuffle) if shuffle is not None else group
+        _rep = _g["same_side_as_previous"].astype(float).to_numpy()
+        _c = _g["correct"].astype(float).to_numpy()
+        return pd.Series(np.where(_rep == 0, _c, np.nan)).rolling(_WINDOW, min_periods=15).mean().to_numpy()
+
+    def _session_autocorrelation(curve):
+        _a = curve[~np.isnan(curve)]
+        if len(_a) <= _LAGS or _a.var() == 0:
+            return None
+        _a = _a - _a.mean()
+        return np.array([np.corrcoef(_a[:-_l], _a[_l:])[0, 1] if _l else 1.0 for _l in range(0, _LAGS, _STEP)])
+
+    _lags = np.arange(0, _LAGS, _STEP)
+    _use = (_lags >= _WINDOW) & (_lags <= 300)  # past the window, not at the edge
+    _excess, _nulls, _counts = {}, {}, {}
+    for _mouse in sorted(trials["subject"].unique()):
+        _rows = [[] for _ in range(_NULLS + 1)]
+        for _i, (_key, _g) in enumerate(trials[trials["subject"].eq(_mouse)].groupby("session_key")):
+            if len(_g) < _MIN:
+                continue
+            _ac = _session_autocorrelation(_alternate_curve(_g))
+            if _ac is None:
+                continue
+            _rows[0].append(_ac)
+            for _j in range(_NULLS):
+                _rows[_j + 1].append(_session_autocorrelation(_alternate_curve(_g, shuffle=1000 * (_j + 1) + _i)))
+        if len(_rows[0]) < 5:
+            continue
+        _shuffles = [np.mean([_x for _x in _r if _x is not None], 0) for _r in _rows[1:]]
+        _base = np.mean(_shuffles[: _NULLS // 2], 0)  # half the shuffles: the baseline to subtract
+        _excess[_mouse] = np.mean(_rows[0], 0) - _base
+        _nulls[_mouse] = [_s - _base for _s in _shuffles[_NULLS // 2:]]  # the other half: noise alone
+        _counts[_mouse] = len(_rows[0])
+
+    _fig, _ax = plt.subplots(1, 2, figsize=(12, 3.6))
+    _rows_md = []
+    for _mouse in _excess:
+        _ax[0].plot(_lags[_use], _excess[_mouse][_use], lw=1.5, label=f"{_mouse} ({_counts[_mouse]})")
+        for _n in _nulls[_mouse]:
+            _ax[1].plot(_lags[_use], _n[_use], color=GREY, lw=1)
+        _peak = _excess[_mouse][_use].max()
+        _null_peaks = [_n[_use].max() for _n in _nulls[_mouse]]
+        _p = (1 + sum(_x >= _peak for _x in _null_peaks)) / (1 + len(_null_peaks))
+        _rows_md.append(f"| {_mouse} | {_counts[_mouse]} | {_peak:+.3f} | {_lags[_use][_excess[_mouse][_use].argmax()]} | "
+                        f"{', '.join(f'{_x:+.3f}' for _x in _null_peaks)} | {_p:.2f} |")
+    for _a, _title in zip(_ax, ["Each mouse: real minus shuffled", "Shuffles only: what no period looks like"]):
+        _a.axhline(0, color="k", lw=0.5)
+        _a.set(title=_title, xlabel="Lag (trials)", ylabel="Excess autocorrelation")
+    _ax[1].set_ylim(_ax[0].get_ylim())
+    _ax[0].legend(fontsize=7, ncol=2)
+    _fig.tight_layout()
+    mo.vstack([_fig, mo.md(
+        "| Mouse | Sessions | Biggest excess | At lag | The same statistic in three shuffles | p |\n"
+        "|---|---|---|---|---|---|\n" + "\n".join(_rows_md)
+        + "\n\nOnly the mice with at least 5 sessions of 450 trials or more are shown.")])
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
     ## 9. What it means, and next steps
 
     Written after looking at the GAD2 cohort (15 December; sessions without injection, 9 mice).
@@ -565,7 +640,7 @@ def _(mo):
     **The up and down of the alternate curve** (section 8) is real to look at, and the example sessions reproduce it, but these tests do not find structure behind it:
 
     - Its swing is **the same as in the shuffled session** (median SD 0.076 against 0.078; bigger than the shuffled one in 49% of the sessions, which is chance). A running accuracy over alternate trials is noisy: there are few of them in a 50-trial window and the proportion is far from 1, so it waves more than the repeat curve even when nothing changes.
-    - No period: its autocorrelation follows the shuffled one.
+    - No period, pooled or **per mouse** (asked 15 December, in case each mouse has its own): in the 7 mice with enough long sessions the biggest bump beyond the window is never clearly above what three shuffles of the same sessions reach (p = 0.25 at best, which is the floor of this test), and it lands at a different lag in each mouse (65 to 300 trials).
     - **No repeat-bias state:** if the mouse repeated more in some periods, the repeat and alternate curves would move in opposite directions. They are slightly **positively** correlated instead (median +0.06 against 0.00 shuffled; negative in 41% of the sessions against 50% shuffled): when one goes up the other tends to go up too, which is the signature of good and bad periods, not of alternating against repeating.
 
     This does not rule out states: these are smoothed-curve tests, and a GLM-HMM works trial by trial and can separate a bias change from an accuracy change. It does say that the visible wave is not by itself evidence of them (`PLAN.md`, section 7.3).
