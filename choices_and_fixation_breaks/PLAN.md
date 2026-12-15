@@ -50,7 +50,8 @@ Mice: 9 from COT_cannula_GAD2 (0.3 s hold, trained). Confirm in NUO066-070 and i
 - [x] Is a break a decision already made? First answer: it looks like it.
 - [ ] Are they more accurate after a break because they were sure, or because they hear the sound again? Compare trials with the same total sound heard. Each attempt plays the same sound from the start.
 - [ ] Sort out the 150-200 ms breaks, which go the other way (fewer when the side repeats).
-- [ ] Asta: ask `analyze-data` the main question without giving the answer. Needs approval to upload.
+- [ ] Asta: ask `analyze-data` the main question without giving the answer.
+- [ ] Asta AutoDiscovery on GAD2 (25 July on), run 751e7d0e-0d60-4753-8045-ffdf5bd0bd87, 50 experiments, submitted 15 December: compare with our results. Files and metadata in `~/asta_test/autodiscovery_gad2/`.
 
 ## Why the high tones are ignored: settled 14 December
 
@@ -103,7 +104,13 @@ Step by step, each model must predict held-out sessions better than the one befo
 - Muscimol: 3 mice (ACV023, 029, 031), 13 to 15 sessions each, in the tail of the striatum and/or the superior colliculus, with saline. Few mice: describe each one.
 - Optogenetics: in `postdoc_data`, a different version of the task.
 
-- [ ] Write the predictions **before** looking at the MK-801 sessions (nobody has looked at them in this project).
+- [x] Predictions, written 15 December **before** looking at the MK-801 sessions (agreed with the user; nobody has looked at them in this project). MK-801 against saline, per mouse:
+  1. **Working bouts get shorter** (fewer trials per bout), so fewer trials per session. This is the user's earlier result in freely moving mice.
+  2. **Accuracy within bouts does not change.**
+  3. The weight of the sound and its timing (the kernel) do not change, within bouts.
+  4. The effect of the last reward does not change.
+  5. Fixation breaks: no direction predicted (we will report what we find as exploratory).
+  - Saline sessions are also flagged `problem_drug` (the note mentions an injection), so all the analyses before this one use only sessions without injection.
 - [ ] Does MK-801 change the sound weight, its timing, the effect of the last reward, the states, or the breaks? Compare with saline, per mouse.
 
 ## 4. Learning
@@ -155,6 +162,7 @@ The idea (user, 14 December): Pillow's work (Ashwood 2022, Bolkan 2022) finds th
    - [ ] Breaks as part of the model: a state with more breaks (an "impatient" state), or the break as a second output. After one break another one is more likely: is it a state?
    - [ ] GLM-HMM-T (`U`): what moves the mouse between states: the last reward, a break, time in the session, the time since the last trial, the drug.
    - [ ] Changes of mind and leaving early, by state.
+   - [ ] **Alternation state (user, 15 December):** in some periods of a session the mice may get worse in the trials where they have to alternate (the correct side is not the previous one), and these periods may come back periodically. A GLM-HMM with the "same side as the last choice" input can find it: a state with a strong repeat bias. Check its accuracy on repeat against alternate trials, how long it lasts and whether it comes back at a regular interval (autocorrelation of the state).
 4. **Automatic against goal-directed (an experiment, mice are training now):**
    - [ ] Give more reward in one port (blocks), and follow through the session how much the choice follows the reward value. Goal-directed: it follows the value; automatic: it does not. Does this fluctuate within a session, and with the states or bouts?
    - [ ] Remind the user when we discuss the task changes (section 5).
@@ -186,4 +194,4 @@ A caution for the kernels: their shape also reflects how the decision is made, n
 - Analyse per mouse, and then across mice: trials of the same mouse are not independent.
 - Choose the model in the GAD2 mice and confirm in the others.
 - The GAD2 sessions without drug are between injection days: check that the previous day does not matter.
-- Nothing is uploaded to Asta without approval.
+- Uploads to Asta need approval each time (GAD2 to AutoDiscovery approved 15 December).
