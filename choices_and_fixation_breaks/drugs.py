@@ -9,7 +9,17 @@ def _(mo):
     mo.md(r"""
     # MK-801 against saline
 
-    The GAD2 mice (`COT_cannula_GAD2_data`) received MK-801 (0.01 mg/ml, 0.01 ml/g, IP) or saline before some sessions: **9 mice, 6 to 12 sessions of each**, all with the same hold (0.3 s), all cloud-of-tones, all started by hand around midday. Saline is the baseline, never the sessions without injection.
+    The GAD2 mice (`COT_cannula_GAD2_data`) received MK-801 or saline before some sessions: **9 mice, 6 to 12 sessions of each**, all with the same hold (0.3 s), all cloud-of-tones, all started by hand around midday. Saline is the baseline, never the sessions without injection.
+
+    **Three different MK-801 preparations were used, and the session notes do not say which** (every MK-801 note reads `mk801, IP, 0.01mg/ml, 0.01ml/g`). They are told apart by the date (user, 15 December), in `common.MK_MIXES`:
+
+    | | Dose | Prepared by | Days | MK-801 sessions here |
+    |---|---|---|---|---|
+    | **mix1** | 0.01 mg/ml | Alexis | 18 to 31 July | 9 (the data starts on 25 July) |
+    | **mix2** | 0.01 mg/ml | Nuo | 18 August to 2 September | 39 |
+    | **mix3** | **0.02 mg/ml** | Nuo | 3 September on | 45 |
+
+    **mix3 is twice the dose**, so the three are never pooled without saying so. Each mix is compared with the **saline sessions of the same weeks**, which also controls for the mice changing over the months. mix1 has only 9 sessions (1 or 2 per mouse, none in NUO058) and no saline at all in 6 of the 9 mice, so it is described but not tested.
 
     **The predictions were written before looking** (`PLAN.md`, section 3, 15 December):
 
@@ -29,6 +39,7 @@ def _(mo):
     6. The choice: weights and the GLM
     7. The sound through the trial (temporal kernel)
     8. Everything together, against the predictions
+    9. **The three preparations, one at a time**
 
     **How everything is compared.** Each mouse gives one value per drug, from all its sessions of that drug. The paired difference (MK-801 minus saline) is tested over the 9 mice with a **Wilcoxon signed-rank test**; with 9 mice the smallest possible p is 0.004, and 9 of 9 mice moving the same way gives p = 0.004. The plots show each mouse as a thin line between its two values.
     """)
@@ -43,21 +54,22 @@ def _():
     import pandas as pd
     from scipy.stats import wilcoxon
 
-    from common import (BLUE, FOLDER, GREY, INK, ORANGE, POSITIONS, SOUND_START, STYLE, TONE_STEP, cached_load, fit,
-                        heard, mice_of, model, residuals, score)
+    from common import (BLUE, FOLDER, GREY, INK, MK_MIXES, ORANGE, POSITIONS, SOUND_START, STYLE, TONE_STEP,
+                        cached_load, fit, heard, mice_of, mix_of, model, residuals, score)
 
     plt.rcParams.update(STYLE)
     PROJECT = "COT_cannula_GAD2_data"
     DRUGS = ["saline", "mk801"]  # the baseline first
     COLORS = {"saline": GREY, "mk801": ORANGE}
     mo.md(f"Cohort: `{PROJECT}`.")
-    return (BLUE, COLORS, DRUGS, FOLDER, GREY, INK, ORANGE, POSITIONS, PROJECT, SOUND_START, TONE_STEP, cached_load,
-            fit, heard, mice_of, mo, model, np, pd, plt, residuals, score, wilcoxon)
+    return (BLUE, COLORS, DRUGS, FOLDER, GREY, INK, MK_MIXES, ORANGE, POSITIONS, PROJECT, SOUND_START, TONE_STEP,
+            cached_load, fit, heard, mice_of, mix_of, mo, model, np, pd, plt, residuals, score, wilcoxon)
 
 
 @app.cell
-def _(COLORS, DRUGS, PROJECT, cached_load, np, pd, plt, wilcoxon):
+def _(COLORS, DRUGS, MK_MIXES, PROJECT, cached_load, np, pd, plt, wilcoxon):
     trials, low, high, holds = cached_load(PROJECT, drugs=True)
+    MIXES = {_k: _v[2] for _k, _v in MK_MIXES.items()}  # name -> what it was, for the labels
     trials = trials[trials["drug"].isin(DRUGS)].reset_index(drop=True)
     _keep = trials.index.to_numpy()
     low, high, holds = low[_keep], high[_keep], holds[_keep]
@@ -92,7 +104,7 @@ def _(COLORS, DRUGS, PROJECT, cached_load, np, pd, plt, wilcoxon):
                 f"{_d.mean():+.3g} | {_up}/{len(_d)} | {p:.3f} |")
 
     plt.close("all")
-    return MICE, compare, holds, high, low, per_mouse, table_row, trials
+    return MICE, MIXES, compare, holds, high, low, per_mouse, table_row, trials
 
 
 @app.cell(hide_code=True)
@@ -106,12 +118,13 @@ def _(mo):
 
 
 @app.cell
-def _(DRUGS, FOLDER, PROJECT, np, pd):
+def _(DRUGS, FOLDER, PROJECT, mix_of, np, pd):
     _all = pd.read_parquet(FOLDER / "trials.parquet")
     _all["row"] = np.arange(len(_all))
     every = _all[_all["project"].eq(PROJECT) & _all["problem_drug"] & ~_all["problem_stage"]
                  & ~_all["problem_faulty_ports"]].sort_values(["subject", "date", "trial"]).reset_index(drop=True)
     every["drug"] = every["note"].str.strip().str.lower().str.split(",").str[0]
+    every["mix"] = mix_of(every["date"])  # which MK-801 preparation was in use that week
     every = every[every["drug"].isin(DRUGS)].reset_index(drop=True)
     every["session_key"] = every["subject"].astype(str) + " " + every["date"].astype(str)
     every["gap"] = every["time_between_trials"]
@@ -122,7 +135,8 @@ def _(DRUGS, FOLDER, PROJECT, np, pd):
     own = (_base.mean() + 2 * _base.std()).rename("own_threshold")
     every = every.join(own, on="subject")
     sessions = every.groupby("session_key").agg(
-        subject=("subject", "first"), drug=("drug", "first"), start=("date", "first"), trials=("trial", "size"),
+        subject=("subject", "first"), drug=("drug", "first"), mix=("mix", "first"), start=("date", "first"),
+        trials=("trial", "size"),
         minutes=("minute", "last")).reset_index()
     sessions["at_cap"] = sessions["minutes"].ge(55)
     return every, own, sessions
@@ -468,6 +482,8 @@ def _(mo):
 
     Written 15 December, after looking, against the predictions of `PLAN.md` section 3 (written before).
 
+    > **Read section 9 before taking this table as the result.** Everything here pools the three MK-801 preparations, including the one at twice the dose. Split by preparation, the shorter session does not hold and the sound weight does fall at the higher dose.
+
     | Prediction | Result |
     |---|---|
     | 1. Working bouts get shorter, so fewer trials per session | **No.** Bouts are **not** shorter (mean 85 → 106 trials, 7 of 9 mice **up**, p = 0.10; the median is noisy), there are no more pauses (1.29% → 1.09% of the trials, p = 0.13), and the number of trials per session does not fall (388 → 399, p = 0.30). What does change is the **session**: every one of the 9 mice runs a **shorter session** (51.5 → 49.3 min, p = 0.004) |
@@ -490,3 +506,130 @@ def _(mo):
 
 if __name__ == "__main__":
     app.run()
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## 9. The three preparations, one at a time
+
+    Everything above pools the three MK-801 preparations, which is wrong: **mix3 is twice the dose** (0.02 mg/ml against 0.01), and mix1 and mix2 are the same dose from different people and months apart. Here each one is compared with the **saline sessions of the same weeks**, so the comparison is not carrying the mice's own changes over the months.
+
+    mix1 has 9 MK-801 sessions (1 or 2 per mouse, none in NUO058) and saline in only 3 of the 9 mice, so it gets no test: its column is there to be looked at, not read as a result.
+    """)
+    return
+
+
+@app.cell
+def _(DRUGS, MICE, MIXES, NAMES, X, every, model, mo, np, pd, score, sessions,
+      trials, wilcoxon):
+    def _cell(table, percent, fmt):
+        """saline -> MK-801 and the paired p, for one measure in one window."""
+        t = table.reindex(index=MICE, columns=DRUGS) * (100 if percent else 1)
+        d = (t[DRUGS[1]] - t[DRUGS[0]]).dropna()
+        if len(d) < 3 or d.abs().sum() == 0:
+            return f"{fmt.format(t[DRUGS[0]].mean())} → {fmt.format(t[DRUGS[1]].mean())} ({len(d)} mice)"
+        p = wilcoxon(d).pvalue
+        star = "**" if p < 0.05 else ""
+        return (f"{fmt.format(t[DRUGS[0]].mean())} → {fmt.format(t[DRUGS[1]].mean())}, "
+                f"{star}p = {p:.3f}{star} ({int((d > 0).sum())}/{len(d)})")
+
+    def _measures(mix):
+        """Every measure for one window, as {name: (table, percent, fmt)}."""
+        s, e = sessions[sessions["mix"].eq(mix)], every[every["mix"].eq(mix)]
+        t = trials[trials["mix"].eq(mix)]
+        by_s = lambda c, how="mean": s.groupby(["subject", "drug"])[c].agg(how).unstack()
+        by_e = lambda c, how="mean": e.groupby(["subject", "drug"])[c].agg(how).unstack()
+        by_t = lambda v, use=None: (pd.Series(np.asarray(v, float), index=t.index)[use if use is not None else slice(None)]
+                                    .groupby([t["subject"], t["drug"]]).mean().unstack())
+        out = {
+            "Trials per session": (by_s("trials"), False, "{:.0f}"),
+            "Session length (min)": (by_s("minutes"), False, "{:.1f}"),
+            "Time between trials, median (s)": (by_e("gap", "median"), False, "{:.2f}"),
+            "Reaction time, median (s)": (by_e("reaction_time", "median"), False, "{:.3f}"),
+        }
+        b = e.groupby("bout_key").agg(subject=("subject", "first"), drug=("drug", "first"), size=("trial", "size"))
+        out["Trials per bout (mean)"] = (b.groupby(["subject", "drug"])["size"].mean().unstack(), False, "{:.0f}")
+        pause = e.assign(p=e["wait"].gt(e["own_threshold"]).astype(float))
+        out["Trials followed by a pause (%)"] = (pause.groupby(["subject", "drug"])["p"].mean().unstack(), True, "{:.2f}")
+        correct = t["correct"].astype(float).to_numpy()
+        out["Accuracy, all (%)"] = (by_t(correct), True, "{:.1f}")
+        for d in ("easy", "medium", "hard"):
+            out[f"Accuracy, {d} (%)"] = (by_t(correct, use=t["difficulty"].eq(d).to_numpy()), True, "{:.1f}")
+        out["Fixation breaks (%)"] = (by_e("fixation_break"), True, "{:.1f}")
+        out["Breaks per trial"] = (by_e("breaks", "mean"), False, "{:.2f}")
+        out["Hold before the first break (s)"] = (by_e("first_hold", "median"), False, "{:.3f}")
+        # the choice GLM, refitted inside this window only
+        y = trials["first_choice"].eq("left").to_numpy()
+        w, held = {}, {}
+        for mouse in MICE:
+            for drug in DRUGS:
+                i = np.flatnonzero(trials["subject"].eq(mouse).to_numpy() & trials["drug"].eq(drug).to_numpy()
+                                   & trials["mix"].eq(mix).to_numpy())
+                keys = trials["session_key"].to_numpy()[i]
+                folds = min(5, len(np.unique(keys)))  # a window can hold as few as 3 sessions of a mouse
+                if len(i) < 300 or len(np.unique(y[i])) < 2 or folds < 3:
+                    continue
+                m = model(X[i], y[i])
+                w[(mouse, drug)] = np.r_[m.coef_[0], m.intercept_]
+                held[(mouse, drug)] = (score(X[i], y[i], keys, folds=folds)
+                                       - score(np.zeros((len(i), 1)), y[i], keys, folds=folds))
+        if w:
+            W = pd.DataFrame(w, index=NAMES).T.rename_axis(["subject", "drug"])
+            W["Sound (-low tone)"] *= -1
+            for name in NAMES:
+                out[f"Weight: {name.lower()}"] = (W[name].unstack(), False, "{:.3g}")
+            out["Held out (thousandths of a bit)"] = (pd.Series(held).rename_axis(["subject", "drug"]).unstack(),
+                                                     False, "{:.0f}")
+        return out
+
+    _per_mix = {mix: _measures(mix) for mix in MIXES}
+    _names = list(_per_mix[MIXES[-1]])
+    _head = ("| Measure | " + " | ".join(f"**{m}**<br>{d}" for m, d in MIXES.items()) + " |\n|---"
+             + "|---" * len(MIXES) + "|\n")
+    _body = []
+    for _name in _names:
+        _cells = []
+        for _mix in MIXES:
+            _got = _per_mix[_mix].get(_name)
+            _cells.append(_cell(*_got) if _got is not None else "—")
+        _body.append(f"| {_name} | " + " | ".join(_cells) + " |")
+    mo.md(_head + "\n".join(_body))
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### What splitting the preparations changes
+
+    Written 15 December, after the user said that three preparations were used. **Splitting changes the headline results of section 8**, so that section should be read as the pooled version and this one as the result.
+
+    **What survives, and is the real effect of MK-801 here: the mice get faster.**
+
+    - **Reaction time** falls in *every* mouse of *both* testable windows: 0.295 → 0.270 s in mix2 (8 of 8 mice, p = 0.008) and 0.301 → 0.273 s in mix3 (9 of 9, p = 0.004), and in the 3 mice of mix1 as well. Two preparations, two doses, 17 of 17 mice in the same direction.
+    - **The time between trials** falls the same way (mix2 5.35 → 4.89 s, 6 of 8, p = 0.078; mix3 5.35 → 5.06 s, 7 of 9, p = 0.027).
+
+    **What does not survive: the shorter session.** Section 8 reported that all 9 mice ran a shorter session (51.5 → 49.3 min, p = 0.004), and called it the one clear effect. Split by window it is not there:
+
+    | | mix2 (0.01) | mix3 (0.02) |
+    |---|---|---|
+    | Session length | 51.1 → 45.0 min, p = 0.109 | 52.7 → 53.0 min, p = 0.910 |
+    | Reached the maximum duration | 38 → 11%, p = 0.028 | 55 → 60%, p = 0.524 |
+    | Length of the sessions that did **not** reach it | 46.1 → 43.8 min, p = 0.195 | 47.1 → 45.1 min, p = 0.312 |
+
+    The pooled p = 0.004 came from pooling windows whose saline baselines differ, not from an effect that either window shows on its own. With the ceiling taken away both windows shorten by about 2 minutes and neither reaches significance. **A real but small effect is still possible; what is not supported is "every mouse runs a clearly shorter session".** The same applies to the breaks per trial (pooled p = 0.055; mix2 6 of 8 up, p = 0.25; mix3 p = 0.65).
+
+    **What only the double dose shows: the sound counts for less.** In mix3 the weight of a low tone falls in 7 of 9 mice, 0.0624 → 0.0547 (−12%, p = 0.027), while in mix2, the same dose as mix1, it does not move at all (0.0536 → 0.0531, p = 1.000). That is the one measure here that behaves like a dose effect, and it is why section 8, which pools them, found only a hint (0.0553 → 0.0509, p = 0.164).
+
+    Three reasons to hold it loosely until it is repeated:
+
+    - **Accuracy does not follow it** (81.5 → 81.4% in mix3, and the same at every difficulty), and neither does the **held-out prediction** (415 → 400 thousandths of a bit, p = 1.000). A weight that falls 12% without costing any accuracy may be a change in the noise or the bias rather than in how much the sound is worth.
+    - It is **one test among about thirty** here (fifteen measures in each of two windows), uncorrected, at p = 0.027. One such result is what thirty tests produce by chance.
+    - Dose is not the only thing separating mix2 from mix3: they are different weeks, and mix3 is also a different bottle from the same person.
+
+    **mix1 is not tested.** 9 sessions, 1 or 2 per mouse, and saline in only 3 of the 9 mice. Its numbers are in the table to be looked at, not to be read: the breaks per trial there (1.78 → 3.69 in 3 mice) is the kind of number that invites a story and cannot carry one.
+
+    **What to do next:** the GLM-HMM with the drug on the transitions is now more interesting, not less. The effect that survives is about *speed and restlessness* rather than about the decision, which is exactly what a state model can show and a choice model cannot. If the double dose really does weaken the sound, it should appear as more time in a low-sound-weight state rather than as a uniform drop.
+    """)
+    return

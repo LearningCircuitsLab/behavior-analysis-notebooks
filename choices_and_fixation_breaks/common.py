@@ -124,6 +124,28 @@ def history(table, lags=LAGS):
     return choices, rewards
 
 
+#
+# The MK-801 preparations. They are NOT in the session notes (every MK-801 note reads "mk801, IP, 0.01mg/ml,
+# 0.01ml/g"), so they can only be told apart by the date (user, 15 December). mix3 is DOUBLE the dose of the
+# other two, so the three must never be pooled without saying so.
+#
+MK_MIXES = {  # name: (first day, last day, what it was)
+    "mix1": ("2026-07-18", "2026-07-31", "0.01 mg/ml, from Alexis"),
+    "mix2": ("2026-08-18", "2026-09-02", "0.01 mg/ml, from Nuo"),
+    "mix3": ("2026-09-03", "2099-01-01", "0.02 mg/ml, from Nuo"),
+}
+
+
+def mix_of(dates):
+    """Which MK-801 preparation was in use on each date ('' outside every window). Saline sessions get one too,
+    so that each mix is compared with the saline of the same weeks."""
+    day = pd.to_datetime(dates).dt.normalize()
+    out = pd.Series("", index=day.index, dtype=object)
+    for name, (first, last) in ((n, w[:2]) for n, w in MK_MIXES.items()):
+        out[day.between(pd.Timestamp(first), pd.Timestamp(last) + pd.Timedelta(days=1))] = name
+    return out
+
+
 def load(project, drugs=False):
     """
     The cloud-of-tones trials of a cohort with a side choice and a complete sound.
@@ -155,6 +177,7 @@ def load(project, drugs=False):
         usable = (trials["problem_drug"] & ~trials["problem_stage"] & ~trials["problem_faulty_ports"]
                   & ~trials["problem_no_choice"] & ~trials["problem_early_poke_punished"] & ~trials["problem_no_notes"])
         trials["drug"] = trials["note"].str.strip().str.lower().str.split(",").str[0]
+        trials["mix"] = mix_of(trials["date"])
     else:
         usable = trials["use"]
     keep = (usable & trials["stimulus_modality"].eq("auditory-cot")
