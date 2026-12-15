@@ -504,9 +504,6 @@ def _(mo):
     return
 
 
-if __name__ == "__main__":
-    app.run()
-
 
 @app.cell(hide_code=True)
 def _(mo):
@@ -527,6 +524,8 @@ def _(DRUGS, MICE, MIXES, NAMES, X, every, model, mo, np, pd, score, sessions,
         """saline -> MK-801 and the paired p, for one measure in one window."""
         t = table.reindex(index=MICE, columns=DRUGS) * (100 if percent else 1)
         d = (t[DRUGS[1]] - t[DRUGS[0]]).dropna()
+        if len(d) == 0:
+            return "—"  # no mouse has both drugs in this window
         if len(d) < 3 or d.abs().sum() == 0:
             return f"{fmt.format(t[DRUGS[0]].mean())} → {fmt.format(t[DRUGS[1]].mean())} ({len(d)} mice)"
         p = wilcoxon(d).pvalue
@@ -584,7 +583,7 @@ def _(DRUGS, MICE, MIXES, NAMES, X, every, model, mo, np, pd, score, sessions,
         return out
 
     _per_mix = {mix: _measures(mix) for mix in MIXES}
-    _names = list(_per_mix[MIXES[-1]])
+    _names = list(_per_mix[list(MIXES)[-1]])  # the last window has every measure
     _head = ("| Measure | " + " | ".join(f"**{m}**<br>{d}" for m, d in MIXES.items()) + " |\n|---"
              + "|---" * len(MIXES) + "|\n")
     _body = []
@@ -633,3 +632,7 @@ def _(mo):
     **What to do next:** the GLM-HMM with the drug on the transitions is now more interesting, not less. The effect that survives is about *speed and restlessness* rather than about the decision, which is exactly what a state model can show and a choice model cannot. If the double dose really does weaken the sound, it should appear as more time in a low-sound-weight state rather than as a uniform drop.
     """)
     return
+
+
+if __name__ == "__main__":
+    app.run()
