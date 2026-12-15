@@ -263,3 +263,12 @@ def lines(ax, x, w, color=BLUE, label=None, each=True):
 def cached_load(project, drugs=False):
     """load(), kept in memory: for the sections that go through every cohort. Do not change what it returns."""
     return load(project, drugs=drugs)
+
+
+def markdown_table(table, index_name="", fmt="{:.3g}"):
+    """A DataFrame as markdown, without needing `tabulate` (it is not in the env)."""
+    cell = lambda v: fmt.format(v) if isinstance(v, (int, float, np.floating, np.integer)) and np.isfinite(v) else str(v)
+    head = f"| {index_name} | " + " | ".join(str(c) for c in table.columns) + " |"
+    rule = "|---" * (len(table.columns) + 1) + "|"
+    body = [f"| {i} | " + " | ".join(cell(v) for v in row) + " |" for i, row in table.iterrows()]
+    return "\n".join([head, rule] + body)

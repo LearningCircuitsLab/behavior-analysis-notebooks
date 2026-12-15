@@ -206,39 +206,69 @@ def merge():
         print(f"{len(parts)} mice -> {FOLDER / name}")
 
 
-def drugs(k=3):
-    """The same model on the injection sessions, with the drug driving the transitions (GLM-HMM-T)."""
+def drugs(mouse=None, k=3):
+    """
+    The same model on the injection sessions, with MK-801 driving the transitions (a GLM-HMM-T).
+
+    The drug enters as TWO inputs, the low dose (mix1 and mix2, 0.01 mg/ml) and the high dose (mix3, 0.02),
+    so a dose-dependent change of the transitions can show itself. One process per mouse, as in `states`.
+    """
+    k = int(k)
+    if mouse in (None, "", "all"):  # "all" so that the number of states can be given on the command line
+        trials = cached_load(PROJECT, drugs=True)[0]
+        PARTS.mkdir(exist_ok=True)
+        for name in sorted(trials["subject"].unique()):
+            if (PARTS / f"drugs{k}_{name}.csv").exists():
+                print(f"{name}: already done", flush=True)
+                continue
+            print(f"=== {name}", flush=True)
+            subprocess.run([sys.executable, __file__, "drugs", name, str(k)], check=True)
+        for out, pattern, how in [("glmhmm_drugs.csv", f"drugs{k}_*.csv", "csv"),
+                                  ("glmhmm_drug_states.parquet", f"drug_states{k}_*.parquet", "parquet")]:
+            parts = sorted(PARTS.glob(pattern))
+            if not parts:
+                continue
+            table = pd.concat([(pd.read_csv if how == "csv" else pd.read_parquet)(p) for p in parts],
+                              ignore_index=True)
+            (table.to_csv(FOLDER / out, index=False) if how == "csv" else table.to_parquet(FOLDER / out, index=False))
+            print(f"{len(parts)} mice -> {FOLDER / out}")
+        return
+
     from glmhmmt import fit_glmhmm
 
     trials, low, high, holds = cached_load(PROJECT, drugs=True)
-    keep = trials["drug"].isin(["saline", "mk801"]).to_numpy()
+    del holds
+    keep = (trials["drug"].isin(["saline", "mk801"]) & trials["subject"].eq(mouse)).to_numpy()
     trials, low, high = trials[keep].reset_index(drop=True), low[keep], high[keep]
     hold = trials["holding_time"].round(3)
     keep = (hold.eq(hold.mode()[0]) & trials["choice_1"].isin([1, -1])).to_numpy()
     trials, low, high = trials[keep].reset_index(drop=True), low[keep], high[keep]
-    rows_out, assignments = [], []
-    for mouse, rows in sorted(trials.groupby("subject", observed=True).indices.items()):
-        part = trials.iloc[rows]
-        y, X, sessions = design(part, low[rows], high[rows])
-        U = part["drug"].eq("mk801").to_numpy(float)[:, None]  # 1 in the MK-801 sessions
-        started = time.time()
-        fit = fit_glmhmm(y=y, X=X, session_ids=sessions, U=U, num_states=k, num_classes=2, emission_names=NAMES,
-                         transition_names=["MK-801"], n_restarts=RESTARTS, num_iters=ITERS, seed=0, verbose=False)
-        state = np.argmax(fit.smoothed_state_probs, 1)
-        for drug in ("saline", "mk801"):
-            is_drug = part["drug"].eq(drug).to_numpy()
+    y, X, sessions = design(trials, low, high)
+    on_mk = trials["drug"].eq("mk801").to_numpy()
+    high_dose = trials["mix"].eq("mix3").to_numpy()
+    U = np.c_[on_mk & ~high_dose, on_mk & high_dose].astype(float)  # 0.01 mg/ml, then 0.02
+    started = time.time()
+    fit = fit_glmhmm(y=y, X=X, session_ids=sessions, U=U, num_states=k, num_classes=2, emission_names=NAMES,
+                     transition_names=["MK-801 0.01", "MK-801 0.02"], n_restarts=RESTARTS, num_iters=ITERS,
+                     seed=0, verbose=False)
+    state = np.argmax(fit.smoothed_state_probs, 1)
+    rows_out = []
+    for drug in ("saline", "mk801"):
+        for mix in ("mix1", "mix2", "mix3", "all"):
+            is_it = trials["drug"].eq(drug).to_numpy() & (True if mix == "all" else trials["mix"].eq(mix).to_numpy())
+            if is_it.sum() < 200:
+                continue
             for s in range(k):
-                rows_out.append({"subject": mouse, "drug": drug, "state": s,
-                                 "occupancy": (state[is_drug] == s).mean(), "trials": int(is_drug.sum())}
+                rows_out.append({"subject": mouse, "drug": drug, "mix": mix, "state": s,
+                                 "occupancy": (state[is_it] == s).mean(), "trials": int(is_it.sum())}
                                 | dict(zip(NAMES, weights_of(fit)[s])))
-        assignments.append(pd.DataFrame({"row": part["row"].to_numpy(), "subject": mouse,
-                                         "drug": part["drug"].to_numpy(), "state": state,
-                                         "certainty": fit.smoothed_state_probs.max(1)}))
-        print(f"{mouse}: {time.time() - started:.0f}s", flush=True)
-    pd.DataFrame(rows_out).to_csv(FOLDER / "glmhmm_drugs.csv", index=False)
-    pd.concat(assignments).to_parquet(FOLDER / "glmhmm_drug_states.parquet", index=False)
-    print("->", FOLDER / "glmhmm_drugs.csv")
-
+    print(f"{mouse}: {time.time() - started:.0f}s", flush=True)
+    PARTS.mkdir(exist_ok=True)
+    pd.DataFrame({"row": trials["row"].to_numpy(), "subject": mouse, "drug": trials["drug"].to_numpy(),
+                  "mix": trials["mix"].to_numpy(), "state": state,
+                  "certainty": fit.smoothed_state_probs.max(1)}).to_parquet(
+                      PARTS / f"drug_states{k}_{mouse}.parquet", index=False)
+    pd.DataFrame(rows_out).to_csv(PARTS / f"drugs{k}_{mouse}.csv", index=False)  # last: marks the mouse as done
 
 if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else "recover"

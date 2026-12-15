@@ -136,6 +136,17 @@ Step by step, each model must predict held-out sessions better than the one befo
 - [ ] Repeat the double-dose sound-weight drop, the only new candidate effect, when there are more mix3 sessions.
 - [ ] Muscimol against saline (3 mice, tail of striatum and superior colliculus), the same way. Its 18 notes encode site and volume, so the first word of the note is not enough there.
 
+- [x] 15 December, **GLM-HMM** (`glmhmm_fits.py`, `states.py`; the lab's `glmhmmt`, 9 GAD2 mice, 5-fold cross-validation over whole sessions).
+  - **Recovery passes:** simulated weights come back within 0.03, state agreement 0.94 (2 states) and 0.89 (3).
+  - **Three states.** Held-out gain over one state: 0.0115 bits/trial with 2, 0.0167 with 3, 0.0182 with 4. Every mouse gains from 2 to 3 (+0.0052 mean); 3 to 4 adds almost nothing (+0.0015, negative in 2 mice). Small next to the choice GLM itself (~0.4 bits/trial), so the states are a real but modest addition.
+  - **What they are:** an **engaged** state (70% of trials, runs of ~10-26 trials) with 2 to 4 times the sound weight of the pooled GLM; a **disengaged** state (26%, runs of 4-10) with almost no sound weight and a strong last-rewarded-choice weight; and a small **stuck** state (4%, runs of 1-4) with an enormous bias, essentially always one side.
+  - **The user's alternation idea is confirmed.** Repeat minus alternate accuracy is +10.7 points in the engaged state and **+30.6 in the disengaged one**, in all 9 mice; in the disengaged state alternate trials are at 52%, chance. Within a session the running share of that state tracks the dips of the alternate accuracy, r = **-0.49** (shuffled +0.01), negative in 89% of 854 sessions.
+  - **Checked for circularity:** the state is read off the choices, and repeating on an alternate trial IS the error, so part of that is built in. Measuring the state only on the **repeat** trials (where it means being *correct*) still gives r = **-0.44** against +0.01 shuffled, negative in 84% of sessions and in **9 of 9 mice** (p = 0.0039). The wave is real.
+  - **This also settles why `bouts.py` found no period:** the switching is aperiodic (runs of a few to tens of trials), so the swings are genuine but have no fixed period, exactly as the autocorrelation said.
+- [x] 15 December, **GLM-HMM-T with MK-801 on the transitions**, the two doses as separate inputs (`glmhmm_fits.py drugs`, `states.py` section 6). **MK-801 does not push the mice into the disengaged state.** Occupancy of the sound-using state, saline to MK-801: 62.7 to 67.1% over all the sessions (5 of 9 mice up, p = 0.57), 62.9 to 65.3 in mix2 (p = 0.74) and 65.5 to 72.7 in mix3, the double dose (6 of 9, p = 0.30). The per-mouse changes are large and in both directions (12 to 7, 32 to 60, 93 to 79), so this is "no evidence of a shift" with 9 mice, not proof that there is none.
+  - **Fitted with 2 states, not 3.** On the injection sessions alone (~9000 trials a mouse) the 3-state fit is over-parameterised: 8 of the 9 mice end with a state below 3% occupancy carrying absurd weights (one at 0.0% with a low-tone weight of +1.7), and the suggestive shift it gave (p = 0.074) does not survive the well-determined 2-state fit (minimum occupancy 7 to 40%). Trust the 2-state numbers.
+  - Together with `drugs.py`: MK-801 at these doses changes **neither the decision nor the states**, only the speed.
+
 ## 4. Learning
 
 - NUO066-070: whole training from August 2026, all after the fix.

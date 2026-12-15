@@ -43,13 +43,14 @@ def _():
     import numpy as np
     import pandas as pd
 
-    from common import BLUE, FOLDER, GREEN, GREY, INK, ORANGE, STYLE, cached_load, for_kernels
+    from common import (BLUE, FOLDER, GREEN, GREY, INK, ORANGE, STYLE, cached_load, for_kernels,
+                        markdown_table)
 
     plt.rcParams.update(STYLE)
     NAMES = ["low tones", "high tones", "last choice rewarded", "last choice not rewarded", "bias"]
     STATE_COLORS = [BLUE, ORANGE, GREEN, "#8a5cd1"]
     mo.md("Fits read from `glmhmm_scores.csv`, `glmhmm_weights.csv` and `glmhmm_states.parquet`.")
-    return (BLUE, FOLDER, GREEN, GREY, INK, NAMES, ORANGE, STATE_COLORS, cached_load, for_kernels, mo, np, pd, plt)
+    return (BLUE, FOLDER, GREEN, GREY, INK, NAMES, ORANGE, STATE_COLORS, cached_load, for_kernels, markdown_table, mo, np, pd, plt)
 
 
 @app.cell(hide_code=True)
@@ -155,7 +156,7 @@ def _(NAMES, STATE_COLORS, chosen, mo, np, pd, plt, weights):
         _a.set(title=_name, xlabel="State (1 = most sound)", xticks=_m.index.tolist())
     _fig.tight_layout()
     _table = ordered.groupby("rank")[_show].mean().round(3)
-    mo.vstack([_fig, mo.md("Mean over the 9 mice:\n\n" + _table.to_markdown())])
+    mo.vstack([_fig, mo.md("Mean over the 9 mice:\n\n" + markdown_table(_table, "State"))])
     return ordered, part
 
 
@@ -329,6 +330,61 @@ def _(STATE_COLORS, mo, np, pd, plt, trials):
         f"negative). A state that explains the wave would give a clearly negative correlation.")])
     return
 
+@app.cell
+def _(GREY, STATE_COLORS, mo, np, pd, plt, trials):
+    from scipy.stats import wilcoxon as _wilcoxon
+    # The correlation above is partly built in: the state is inferred from the choice, and on an alternate trial
+    # repeating IS the error, so "in the repeat-bias state" and "wrong on an alternate trial" overlap by
+    # construction. The honest test measures the state only on REPEAT trials, where being in that state means
+    # being RIGHT, and asks whether it still predicts the dips in the alternate accuracy nearby.
+    _HALF, _MIN, _STEP = 60, 300, 10
+    _acc = (trials.groupby(["subject", "rank"])
+            .apply(lambda d: d.loc[d["same_side_as_previous"].eq(False), "correct"].mean()
+                   - d.loc[d["same_side_as_previous"].eq(True), "correct"].mean(), include_groups=False))
+    _bias_state = int(_acc.groupby("rank").mean().idxmin())  # alternate minus repeat: most negative = repeat bias
+    _rng = np.random.default_rng(0)
+    _rows = []
+    for _key, _g in trials.groupby("session_key", sort=False):
+        if len(_g) < _MIN:
+            continue
+        _g = _g.reset_index(drop=True)
+        _alt = _g["same_side_as_previous"].eq(False).to_numpy()
+        _cor = _g["correct"].astype(float).to_numpy()
+        _in = _g["rank"].eq(_bias_state).to_numpy().astype(float)
+        _a, _s = [], []
+        for _i in range(_HALF, len(_g) - _HALF, _STEP):
+            _w = slice(_i - _HALF, _i + _HALF)
+            _al, _re = _alt[_w], ~_alt[_w]
+            if _al.sum() < 15 or _re.sum() < 15:
+                continue
+            _a.append(_cor[_w][_al].mean())   # accuracy on the ALTERNATE trials of the window
+            _s.append(_in[_w][_re].mean())    # share of the state among its REPEAT trials only
+        if len(_a) < 10 or np.std(_a) == 0 or np.std(_s) == 0:
+            continue
+        _a, _s = np.array(_a), np.array(_s)
+        _rows.append({"subject": _g["subject"].iloc[0], "r": np.corrcoef(_a, _s)[0, 1],
+                      "shuffled": np.corrcoef(_a, _rng.permutation(_s))[0, 1]})
+    _R = pd.DataFrame(_rows)
+    _per_mouse = _R.groupby("subject")["r"].mean()
+    _fig, _ax = plt.subplots(1, 2, figsize=(9, 3.3))
+    _ax[0].hist([_R["r"], _R["shuffled"]], bins=np.arange(-1, 1.05, 0.1),
+                color=[STATE_COLORS[_bias_state - 1], GREY], label=["real", "shuffled"])
+    _ax[0].axvline(0, color="k", lw=0.5)
+    _ax[0].set(xlabel="Correlation", ylabel="Sessions", title="State on repeat trials vs alternate accuracy")
+    _ax[0].legend()
+    _ax[1].bar(range(len(_per_mouse)), _per_mouse, color=STATE_COLORS[_bias_state - 1])
+    _ax[1].axhline(0, color="k", lw=0.5)
+    _ax[1].set(xticks=range(len(_per_mouse)), xticklabels=[_m[3:] for _m in _per_mouse.index],
+               ylabel="Mean correlation", title="Every mouse")
+    _fig.tight_layout()
+    _p = _wilcoxon(_per_mouse).pvalue
+    mo.vstack([_fig, mo.md(
+        f"Measured only on the **repeat** trials, where this state is *correct*, the share of state "
+        f"{_bias_state} still tracks the dips in the alternate accuracy: mean **{_R['r'].mean():+.2f}** against "
+        f"{_R['shuffled'].mean():+.2f} shuffled, negative in {np.mean(_R['r'] < 0):.0%} of the {len(_R)} sessions "
+        f"and in **{int((_per_mouse < 0).sum())} of the {len(_per_mouse)} mice** (p = {_p:.4f}). "
+        f"So the wave is not an artefact of the state being read off the same errors.")])
+    return
 
 @app.cell(hide_code=True)
 def _(mo):
@@ -344,6 +400,8 @@ def _(mo):
 def _(FOLDER, STATE_COLORS, mo, np, pd, plt):
     try:
         _drugs = pd.read_csv(FOLDER / "glmhmm_drugs.csv")
+        if "mix" in _drugs:  # the file also holds a row per preparation; here we want the whole of each drug
+            _drugs = _drugs[_drugs["mix"].eq("all")]
     except FileNotFoundError:
         _drugs = None
     if _drugs is None:
