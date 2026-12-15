@@ -9,22 +9,19 @@ def _(mo):
     mo.md(r"""
     # Working bouts: when do the mice work, and how do they work through a bout?
 
-    For one cohort at a time (`PLAN.md`, section 7.1). In the village a mouse goes into the training box when it wants, does trials, and goes back to the home cage. So there are two kinds of rest:
+    For one cohort at a time (`PLAN.md`, section 7.1). **Bouts are defined within a session:** a **working bout** is a run of trials without a long pause, and a **pause** is a time between trials far longer than the mouse's usual one. What happens between sessions (the refractory period of the task, the mouse's visits to the box) is not the subject here; section 1 only describes the sessions we are working inside.
 
-    - **Between sessions.** The task decides much of it: after a session the mouse cannot start another one until a refractory period has passed (up to 8 h in `training_protocol.py`). A session ends when it reaches its maximum duration (up to 60 min) or when the mouse leaves.
-    - **Within a session: pauses.** The mouse stays in the box but stops starting trials for a while. These are its own choice: a **working bout** is a run of trials without a long pause.
-
-    1. Sessions: how long, how many, when, and how they end
+    1. The sessions
     2. Pauses within a session
     3. Bouts
     4. Through a bout: the first and the last trials
     5. Through a session
     6. Before leaving
     7. Time of day
-    8. Alternating against repeating, through the session
+    8. Alternating against repeating
     9. What it means, and next steps
 
-    **Data.** Only sessions **without injection**: the MK-801, muscimol and saline sessions are not looked at here (the predictions for MK-801 are written in `PLAN.md`, section 3, before looking). The sessions in which the mouse was put in the box by hand (`Manual`, a few with "no injection") are left out of sections 1 and 6, which are about the mouse's own timing. `time_between_trials` is the time from the start of a trial to the start of the next one, so it includes the trial itself (hold, run to the port, drinking) and the inter-trial interval.
+    **Data.** Only sessions **without injection**: the MK-801, muscimol and saline sessions are compared in `drugs.py` (the predictions for MK-801 are written in `PLAN.md`, section 3, before looking). `time_between_trials` is the time from the start of a trial to the start of the next one, so it includes the trial itself (hold, run to the port, drinking) and the inter-trial interval.
 
     ```
     marimo export html bouts.py -o bouts.html -- --cohort COT_cannula_GAD2_data
@@ -54,9 +51,11 @@ def _():
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 1. Sessions: how long, how many, when, and how they end
+    ## 1. The sessions
 
     Every trial of the sessions without injection (all the stimuli, also the trials without a choice). The time of each trial in its session is the sum of the times between trials.
+
+    A session ends in one of two ways, and they are not the same thing: the mouse **leaves the box**, or the session **reaches its maximum duration** (about 60 min) and the task ends it. Only the first is the mouse's decision, so everything about stopping (section 6) uses only those.
     """)
     return
 
@@ -77,9 +76,12 @@ def _(FOLDER, cohort, np, pd):
     sessions = every.groupby("session_key").agg(
         subject=("subject", "first"), start=("date", "first"), run_mode=("run_mode", "first"), trials=("trial", "size"),
         minutes=("minute", "last")).reset_index().sort_values(["subject", "start"])
-    sessions["end"] = sessions["start"] + pd.to_timedelta(sessions["minutes"], "min")
-    sessions["rest_hours"] = (sessions.groupby("subject")["start"].shift(-1) - sessions["end"]).dt.total_seconds() / 3600
+    sessions["at_cap"] = sessions["minutes"].ge(55)  # the task ended it; the rest were ended by the mouse
     auto = sessions[sessions["run_mode"].eq("Auto")]
+    every["at_cap"] = every["session_key"].map(sessions.set_index("session_key")["at_cap"])
+    # each mouse's own threshold for a pause: 2 SD above its mean time between trials (the lab's definition)
+    two_sd = every.groupby("subject")["gap"].transform(lambda g: g.mean() + 2 * g.std())
+    every["own_threshold"] = two_sd
     return auto, every, sessions
 
 
@@ -90,20 +92,19 @@ def _(BLUE, GREY, auto, mo, np, plt):
     _ax[0].set(xlabel="Session length (min)", ylabel="Sessions", title="How long")
     _ax[1].hist(auto["trials"], bins=40, color=BLUE)
     _ax[1].set(xlabel="Trials in the session", title="How many trials")
-    _ax[2].hist(auto["rest_hours"].dropna(), bins=np.arange(0, 30, 1), color=GREY)
-    _ax[2].set(xlabel="Rest until the next session (h)", title="Rest between sessions")
+    _ax[2].hist(auto.loc[~auto["at_cap"], "minutes"], bins=np.arange(0, 70, 2.5), color=BLUE, label="the mouse left")
+    _ax[2].hist(auto.loc[auto["at_cap"], "minutes"], bins=np.arange(0, 70, 2.5), color=GREY, label="reached the maximum")
+    _ax[2].set(xlabel="Session length (min)", title="How the session ended")
+    _ax[2].legend()
     _ax[3].hist(auto["start"].dt.hour, bins=np.arange(25) - 0.5, color=GREY)
     _ax[3].set(xlabel="Hour of the start", title="When")
     _fig.tight_layout()
-    at_cap = auto["minutes"].ge(55)
     _per_day = auto.groupby(["subject", auto["start"].dt.date]).size()
     mo.vstack([_fig, mo.md(
-        f"{len(auto)} sessions of {auto['subject'].nunique()} mice in Auto mode. Median length {auto['minutes'].median():.0f} min, "
-        f"{auto['trials'].median():.0f} trials; **{at_cap.mean():.0%} of the sessions last 55 min or more** (they reach the maximum "
-        f"duration, about 60 min), the rest end earlier, when the mouse leaves. Rest until the next session: median "
-        f"{auto['rest_hours'].median():.1f} h (the refractory period sets most of it). Sessions per mouse and day: median "
-        f"{_per_day.median():.0f}.")])
-    return (at_cap,)
+        f"{len(auto)} sessions of {auto['subject'].nunique()} mice. Median length {auto['minutes'].median():.0f} min, "
+        f"{auto['trials'].median():.0f} trials; **{auto['at_cap'].mean():.0%} reach the maximum duration** and the other "
+        f"{1 - auto['at_cap'].mean():.0%} end when the mouse leaves. Sessions per mouse and day: median {_per_day.median():.0f}.")])
+    return
 
 
 @app.cell(hide_code=True)
@@ -111,7 +112,9 @@ def _(mo):
     mo.md(r"""
     ## 2. Pauses within a session
 
-    The time between trials, on a log scale. Most trials follow each other within 3 to 7 s; a long tail of pauses goes up to many minutes. Where the tail starts gives the pause that ends a bout: the dotted lines are the three thresholds tried (15, 30 and 60 s).
+    The time between trials, on a log scale. Most trials follow each other within 3 to 7 s; a long tail of pauses goes up to many minutes. Where the tail starts gives the pause that ends a bout.
+
+    **The threshold.** The lab's definition is used: a pause is a time between trials **2 SD above the mean of that mouse** (its own threshold, the orange line in the middle panel; the dotted lines are the fixed 15, 30 and 60 s, kept as a check). The times between trials have a long tail, which pulls the SD up, so the 2 SD threshold lands in the tail: 24 to 88 s depending on the mouse.
 
     **Where a pause sits.** A trial starts (in the task) before the mouse pokes the center, so a long time between the start of trial k and of trial k+1 is mostly time **inside trial k, before its first center poke** (checked in the raw data of NUO061: 87% of it, median; the punishment after an error lasts 3 s). So a pause is put **before** the trial that takes long: the mouse stopped after trial k-1 and came back to do trial k.
     """)
@@ -119,8 +122,9 @@ def _(mo):
 
 
 @app.cell
-def _(BLUE, GREY, INK, every, mo, np, plt):
+def _(BLUE, GREY, INK, ORANGE, every, mo, np, plt):
     _gap = every["gap"].dropna()
+    _own = every.groupby("subject")["own_threshold"].first()
     _fig, _ax = plt.subplots(1, 3, figsize=(13, 3.2))
     _bins = np.logspace(np.log10(0.5), np.log10(3600), 60)
     _ax[0].hist(_gap, bins=_bins, color=BLUE)
@@ -128,18 +132,23 @@ def _(BLUE, GREY, INK, every, mo, np, plt):
     for _mouse, _g in every.groupby("subject"):
         _h, _ = np.histogram(_g["gap"].dropna(), bins=_bins, density=True)
         _ax[1].plot(np.sqrt(_bins[1:] * _bins[:-1]), _h, color=GREY, lw=1)
-    _ax[1].set(xscale="log", yscale="log", xlabel="Time between trials (s)", ylabel="Density", title="Each mouse")
+        _ax[1].axvline(_own[_mouse], color=ORANGE, lw=1)
+    _ax[1].set(xscale="log", yscale="log", xlabel="Time between trials (s)", ylabel="Density",
+               title="Each mouse (orange: its 2 SD)")
     for _a in _ax[:2]:
         for _x in (15, 30, 60):
             _a.axvline(_x, color=INK, ls=":", lw=1)
     # where in the session the pauses come
-    _long = every[every["wait"].gt(30)]
+    _long = every[every["wait"].gt(every["own_threshold"])]
     _ax[2].hist(_long["minute"], bins=np.arange(0, 62, 2), color=BLUE)
-    _ax[2].set(xlabel="Minute of the session", ylabel="Pauses > 30 s", title="When the pauses come")
+    _ax[2].set(xlabel="Minute of the session", ylabel="Pauses", title="When the pauses come (2 SD)")
     _fig.tight_layout()
-    _rows = [f"| {_x} s | {(_gap > _x).mean():.1%} | {every.groupby('session_key')['gap'].apply(lambda g: (g > _x).sum()).median():.0f} |"
-             for _x in (10, 15, 30, 60, 120)]
-    mo.vstack([_fig, mo.md("| Pause longer than | Of the times between trials | Pauses per session (median) |\n|---|---|---|\n" + "\n".join(_rows))])
+    _per_session = lambda w: every.assign(_p=w).groupby("session_key")["_p"].sum().median()
+    _rows = [f"| {_n} | {_w.mean():.1%} | {_per_session(_w):.0f} |" for _n, _w in [
+        ("**2 SD of the mouse** (24 to 88 s)", every["gap"].gt(every["own_threshold"])),
+        *((f"{_x} s", every["gap"].gt(_x)) for _x in (15, 30, 60))]]
+    mo.vstack([_fig, mo.md("| Pause longer than | Of the times between trials | Pauses per session (median) |\n|---|---|---|\n"
+                           + "\n".join(_rows))])
     return
 
 
@@ -148,22 +157,23 @@ def _(mo):
     mo.md(r"""
     ## 3. Bouts
 
-    A bout starts with the first trial of the session or after a pause longer than the threshold. The threshold changes how many bouts there are, but the results below are shown with 30 s and checked with 15 and 60 s (the table).
+    A bout starts with the first trial of the session or after a pause. The results below use each mouse's **2 SD** threshold; the table checks the fixed 15, 30 and 60 s.
     """)
     return
 
 
 @app.cell
 def _(every, np):
-    THRESHOLD = 30
+    THRESHOLD = "2 SD"  # each mouse's own; the fixed thresholds are only a check
 
     def bouts_of(table, threshold):
         """
         Bout number in the session, position in the bout from its start (0 = first) and from its end (0 = last).
         A trial starts a bout when the session starts with it or when it begins with a pause: its own duration (`wait`)
-        is longer than the threshold.
+        is longer than the threshold (seconds, or "2 SD" for each mouse's own).
         """
-        new = table["gap"].isna() | table["wait"].gt(threshold)
+        limit = table["own_threshold"] if threshold == "2 SD" else threshold
+        new = table["gap"].isna() | table["wait"].gt(limit)
         bout = new.groupby(table["session_key"]).cumsum()
         key = table["session_key"] + " " + bout.astype(str)
         start = table.groupby(key).cumcount()
@@ -179,21 +189,22 @@ def _(every, np):
 @app.cell
 def _(BLUE, GREY, THRESHOLD, bouts_of, every, mo, np, pd, plt):
     _b = every.groupby("bout_key").agg(size=("trial", "size"), session=("session_key", "first"))
-    _pauses = every.loc[every["wait"].gt(THRESHOLD), "wait"]
+    _pauses = every.loc[every["wait"].gt(every["own_threshold"]), "wait"]
     _fig, _ax = plt.subplots(1, 3, figsize=(13, 3.2))
     _ax[0].hist(_b["size"], bins=np.logspace(0, 3, 40), color=BLUE)
-    _ax[0].set(xscale="log", xlabel="Trials in the bout", ylabel="Bouts", title=f"Bout length (pause > {THRESHOLD} s)")
-    _ax[1].hist(_pauses, bins=np.logspace(np.log10(THRESHOLD), np.log10(3600), 40), color=GREY)
+    _ax[0].set(xscale="log", xlabel="Trials in the bout", ylabel="Bouts", title=f"Bout length (pause: {THRESHOLD})")
+    _ax[1].hist(_pauses, bins=np.logspace(np.log10(10), np.log10(3600), 40), color=GREY)
     _ax[1].set(xscale="log", xlabel="Pause (s)", title="Pause length")
     _ax[2].hist(_b["size"], bins=np.logspace(0, 3, 40), weights=_b["size"], color=BLUE)
     _ax[2].set(xscale="log", xlabel="Trials in the bout", ylabel="Trials", title="Where the trials are")
     _fig.tight_layout()
     _rows = []
-    for _x in (15, 30, 60):
+    for _x in ("2 SD", 15, 30, 60):
         _bout, _s, _e, _size, _key = bouts_of(every, _x)
         _sizes = pd.Series(_key).value_counts()
         _per_session = every.assign(b=_bout).groupby("session_key")["b"].max().median()
-        _rows.append(f"| {_x} s | {_per_session:.0f} | {_sizes.median():.0f} | {np.mean(_size >= 50):.0%} |")
+        _name = "**2 SD of the mouse**" if _x == "2 SD" else f"{_x} s"
+        _rows.append(f"| {_name} | {_per_session + 1:.0f} | {_sizes.median():.0f} | {np.mean(_size >= 50):.0%} |")
     mo.vstack([_fig, mo.md(
         f"Median pause between bouts: {_pauses.median():.0f} s.\n\n"
         "| Threshold | Bouts per session (median) | Trials per bout (median) | Trials in bouts of 50 or more |\n|---|---|---|---|\n"
@@ -219,7 +230,8 @@ def _(THRESHOLD, cached_load, cohort, every, np):
     assert "from_start" in every, THRESHOLD  # the bouts are added to `every` in section 3
     _trials, _low, _high, _holds = cached_load(cohort.value)
     _keep = _trials["row"].isin(every["row"]).to_numpy()  # sessions without injection
-    _info = every.set_index("row")[["from_start", "to_end", "bout_size", "minute", "clock", "session_key", "pause_after"]]
+    _info = every.set_index("row")[["from_start", "to_end", "bout_size", "minute", "clock", "session_key", "pause_after",
+                                    "own_threshold", "at_cap"]]
     trials = _trials[_keep].drop(columns="session_key").join(_info, on="row").reset_index(drop=True)
     low, high = _low[_keep], _high[_keep]
     y = trials["first_choice"].eq("left").to_numpy()
@@ -284,14 +296,14 @@ def _(BLUE, GREEN, ORANGE, X, hard, lines, mice_of, mo, np, plt, trials, weights
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **Do they pause after an error?** How often the next trial starts with a pause (longer than the threshold), after each kind of trial: correct or wrong, by difficulty, and with or without a fixation break. Each grey line is a mouse.
+    **Do they pause after an error?** How often the next trial starts with a pause (the mouse's 2 SD), after each kind of trial: correct or wrong, by difficulty, and with or without a fixation break. Each grey line is a mouse.
     """)
     return
 
 
 @app.cell
 def _(BLUE, THRESHOLD, lines, mice, mo, np, plt, trials):
-    _paused = trials["pause_after"].gt(THRESHOLD).astype(float).where(trials["pause_after"].notna()).to_numpy()
+    _paused = trials["pause_after"].gt(trials["own_threshold"]).astype(float).where(trials["pause_after"].notna()).to_numpy()
     _correct = trials["correct"].astype(bool).to_numpy()
     _brk = trials["fixation_break"].astype(bool).to_numpy()
     _kinds = {}
@@ -304,7 +316,7 @@ def _(BLUE, THRESHOLD, lines, mice, mo, np, plt, trials):
     _p = np.array([[np.nanmean(_paused[_r[_k[_r]]]) for _k in _kinds.values()] for _r in mice.values()]) * 100
     _fig, _ax = plt.subplots(figsize=(10, 3.2))
     lines(_ax, np.arange(len(_kinds)), _p, color=BLUE)
-    _ax.set(xticks=range(len(_kinds)), xticklabels=list(_kinds), ylabel=f"% followed by a pause > {THRESHOLD} s")
+    _ax.set(xticks=range(len(_kinds)), xticklabels=list(_kinds), ylabel=f"% followed by a pause ({THRESHOLD})")
     _fig.tight_layout()
     _all_c, _all_w = np.nanmean(_paused[_correct]) * 100, np.nanmean(_paused[~_correct]) * 100
     mo.vstack([_fig, mo.md(f"All the mice together: a pause follows **{_all_w:.1f}%** of the wrong trials and **{_all_c:.1f}%** of the correct ones.")])
@@ -374,30 +386,28 @@ def _(mo):
     mo.md(r"""
     ## 6. Before leaving
 
-    Sessions in Auto mode that **end before 55 min** were ended by the mouse (it left the box); the rest reached the maximum duration. If the mouse leaves because it disengages, the last trials before leaving should look worse than the last trials of the sessions that reached the maximum. Last 30 trials of each session, in groups of 5.
+    **Only the sessions the mouse ended** (shorter than 55 min): in the rest the task stopped the session, so their last trials say nothing about the mouse. Last 30 trials of those sessions, in groups of 5, against the trials before them. Each grey line is a mouse.
     """)
     return
 
 
 @app.cell
-def _(BLUE, GREY, auto, hard, mice, np, plt, trials):
-    _left = set(auto.loc[auto["minutes"].lt(55), "session_key"])
-    _cap = set(auto.loc[auto["minutes"].ge(55), "session_key"])
+def _(BLUE, hard, lines, mice, mo, np, plt, trials):
+    _own = (~trials["at_cap"].astype(bool)).to_numpy()  # the mouse ended the session
     _from_end = trials.groupby("session_key").cumcount(ascending=False).to_numpy()
     _group = np.digitize(_from_end, [5, 10, 15, 20, 25, 30])  # 0: last 5 trials ... 6: earlier
     _correct = trials["correct"].astype(float).to_numpy()
-    _brk = trials["fixation_break"].astype(float).to_numpy()
+    _measures = {"Accuracy, hard trials": np.where(hard, _correct, np.nan),
+                 "Fixation breaks": trials["fixation_break"].astype(float).to_numpy()}
     _fig, _ax = plt.subplots(1, 2, figsize=(10, 3.2))
-    for _keys, _col, _name in [(_left, BLUE, "the mouse left"), (_cap, GREY, "reached the maximum")]:
-        _in = trials["session_key"].isin(_keys).to_numpy()
-        for _a, _v in zip(_ax, [np.where(hard, _correct, np.nan), _brk]):
-            _m = [np.nanmean([np.nanmean(_v[_r[_in[_r] & (_group[_r] == _g)]]) for _r in mice.values()]) for _g in range(7)]
-            _a.plot(-np.arange(7) * 5 - 2.5, _m, "o-", color=_col, label=f"{_name} ({len(_keys)} sessions)")
-    _ax[0].set(title="Accuracy, hard trials", xlabel="Trials before the end of the session (≤ -32: earlier)")
-    _ax[1].set(title="Fixation breaks", xlabel="Trials before the end of the session")
-    _ax[0].legend()
+    _x = -np.arange(7) * 5 - 2.5
+    for _a, (_name, _v) in zip(_ax, _measures.items()):
+        _m = np.array([[np.nanmean(_v[_r[_own[_r] & (_group[_r] == _g)]]) for _g in range(7)] for _r in mice.values()])
+        lines(_a, _x, _m, color=BLUE)
+        _a.set(title=_name, xlabel="Trials before the end of the session (-32: earlier)")
     _fig.tight_layout()
-    _fig
+    _n = trials.loc[_own, "session_key"].nunique()
+    mo.vstack([_fig, mo.md(f"{_n} sessions ended by the mouse.")])
     return
 
 
@@ -437,12 +447,16 @@ def _(GREY, by_bin, every, hard, lines, np, plt, trials):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 8. Alternating against repeating, through the session
+    ## 8. Alternating against repeating
 
-    A first, descriptive look at the user's idea for the GLM-HMM (`PLAN.md`, section 7.3): in some periods of the session the mice may get worse when the correct side is **not** the previous one, and these periods may come back. Here:
+    The user's observation (15 December), to be explained by the GLM-HMM (`PLAN.md`, section 7.3): in the reports the **alternate** curve (accuracy when the correct side is not the previous one) goes clearly **up and down within a session**, much more than the repeat curve. This does not happen at a fixed minute of the session: it happens at **different moments in different sessions**, so an average over sessions hides it. Here, without aligning anything:
 
-    - Accuracy in the **repeat** trials (correct side as in the previous trial) and the **alternate** trials, by minute of the session.
-    - Within each session, the running difference (repeat minus alternate accuracy, over 40 trials) and its **autocorrelation**: a periodic return would give a bump at some lag. The grey band is the same after shuffling the trials of each session (no periods).
+    - **Examples:** the running accuracy (50 trials, as in the reports) of repeat and alternate trials, in the longest sessions.
+    - **Is the swing more than chance?** For each session, the SD of its running alternate accuracy, against the same after shuffling the trials of that session (which keeps its mean accuracy and its number of alternate trials, and destroys any order).
+    - **Does it come back periodically?** The autocorrelation of the running alternate accuracy within a session, against the shuffled one. A period would be a bump at some lag.
+    - **Is it a repeat-bias state?** If in some periods the mouse repeats more, its alternate accuracy must go **down** while its repeat accuracy goes **up**: the two running curves would be **anticorrelated** within the session. Against the shuffled session, which has no periods.
+
+    A caution for reading the first panel: a running accuracy of alternate trials is noisier than one of repeat trials (fewer trials in the window, and a proportion further from 1), so the orange curve swings more than the blue one even if nothing changes. That is what the shuffled control measures.
 
     The anti-bias of the task changes how often the side repeats, so the number of repeat and alternate trials is not fixed.
     """)
@@ -450,44 +464,80 @@ def _(mo):
 
 
 @app.cell
-def _(BLUE, GREY, ORANGE, by_bin, lines, mo, np, pd, plt, trials):
-    _rep = trials["same_side_as_previous"].astype("boolean")
-    _correct = trials["correct"].astype(float).to_numpy()
-    _edges = np.arange(0, 65, 5)
-    _x = _edges[:-1] + 2.5
-    _fig, _ax = plt.subplots(1, 2, figsize=(11, 3.2))
-    lines(_ax[0], _x, by_bin(np.where(_rep.fillna(False).to_numpy(bool), _correct, np.nan)), color=BLUE, label="repeat", each=False)
-    lines(_ax[0], _x, by_bin(np.where((~_rep).fillna(False).to_numpy(bool), _correct, np.nan)), color=ORANGE, label="alternate", each=False)
-    _ax[0].set(title="Accuracy", xlabel="Minute of the session")
-    _ax[0].legend()
-    WINDOW, LAGS_ALT = 40, 300
+def _(BLUE, GREY, ORANGE, mo, np, pd, plt, trials):
+    WINDOW, LAGS_ALT, MIN_TRIALS = 50, 300, 450
 
-    def _autocorrelation(table, shuffle=False, rng=np.random.default_rng(0)):
+    def _running(group, column="correct", shuffle=None):
+        """Running accuracy of the alternate and the repeat trials of a session (NaN where there are too few)."""
+        _g = group.sample(frac=1, random_state=shuffle) if shuffle is not None else group
+        _rep = _g["same_side_as_previous"].astype(float).to_numpy()
+        _c = _g[column].astype(float).to_numpy()
+        _out = [pd.Series(np.where(_rep == _v, _c, np.nan)).rolling(WINDOW, min_periods=15).mean().to_numpy() for _v in (0, 1)]
+        return _out  # alternate, repeat
+
+    _long = [(_k, _g) for _k, _g in trials.groupby("session_key") if len(_g) >= MIN_TRIALS]
+    _fig, _ax = plt.subplots(1, 4, figsize=(15, 3.4))
+    for _k, _g in _long[:4]:
+        _alt, _rep = _running(_g)
+        _ax[0].plot(np.arange(len(_alt)), 100 * _alt, color=ORANGE, lw=1)
+        _ax[0].plot(np.arange(len(_rep)), 100 * _rep, color=BLUE, lw=1)
+    _ax[0].set(title="4 sessions: repeat (blue), alternate (orange)", xlabel="Trial of the session", ylabel="Accuracy (%)")
+    # how big the swing is, against the shuffled session
+    _real, _fake = [], []
+    for _i, (_k, _g) in enumerate(_long):
+        _real.append(np.nanstd(_running(_g)[0]))
+        _fake.append(np.nanstd(_running(_g, shuffle=_i)[0]))
+    _bins = np.arange(0, 0.21, 0.01)
+    _ax[1].hist(_fake, bins=_bins, color=GREY, label="shuffled")
+    _ax[1].hist(_real, bins=_bins, color=ORANGE, alpha=0.7, label="real")
+    _ax[1].set(title="Swing of the alternate accuracy", xlabel=f"SD of the running accuracy ({WINDOW} trials)", ylabel="Sessions")
+    _ax[1].legend()
+
+    def _autocorrelation(shuffle=False):
         acs = []
-        for _, _g in table.groupby("session_key"):
-            if len(_g) < 3 * WINDOW + LAGS_ALT:
+        for _i, (_k, _g) in enumerate(_long):
+            _a = _running(_g, shuffle=_i if shuffle else None)[0]
+            _a = _a[~np.isnan(_a)]
+            _a = _a - _a.mean()
+            if len(_a) <= LAGS_ALT or _a.var() == 0:
                 continue
-            _g = _g.sample(frac=1, random_state=int(rng.integers(1 << 31))) if shuffle else _g
-            _r = _g["same_side_as_previous"].astype(float).to_numpy()
-            _c = _g["correct"].astype(float).to_numpy()
-            _d = (pd.Series(np.where(_r == 1, _c, np.nan)).rolling(WINDOW, min_periods=10).mean()
-                  - pd.Series(np.where(_r == 0, _c, np.nan)).rolling(WINDOW, min_periods=10).mean()).dropna().to_numpy()
-            _d = _d - _d.mean()
-            if len(_d) <= LAGS_ALT or _d.var() == 0:
-                continue
-            acs.append([np.corrcoef(_d[:-_l], _d[_l:])[0, 1] if _l else 1.0 for _l in range(0, LAGS_ALT, 5)])
+            acs.append([np.corrcoef(_a[:-_l], _a[_l:])[0, 1] if _l else 1.0 for _l in range(0, LAGS_ALT, 5)])
         return np.array(acs)
 
-    _real = _autocorrelation(trials)
-    _shuffled = np.array([_autocorrelation(trials, shuffle=True).mean(0) for _ in range(5)])
+    _ac, _ac_fake = _autocorrelation(), _autocorrelation(shuffle=True)
     _lags = np.arange(0, LAGS_ALT, 5)
-    _ax[1].fill_between(_lags, _shuffled.min(0), _shuffled.max(0), color=GREY, alpha=0.6, label="shuffled")
-    _ax[1].plot(_lags, _real.mean(0), color=BLUE, lw=2.5, label=f"{len(_real)} sessions")
-    _ax[1].axhline(0, color="k", lw=0.5)
-    _ax[1].set(title="Autocorrelation of repeat - alternate accuracy", xlabel="Lag (trials)")
-    _ax[1].legend()
+    _ax[2].plot(_lags, _ac_fake.mean(0), color=GREY, lw=2, label="shuffled")
+    _ax[2].plot(_lags, _ac.mean(0), color=ORANGE, lw=2.5, label=f"{len(_ac)} sessions")
+    _ax[2].axhline(0, color="k", lw=0.5)
+    _ax[2].set(title="Autocorrelation of the alternate accuracy", xlabel="Lag (trials)")
+    _ax[2].legend()
+    # a repeat-bias state: the two curves move in opposite directions
+    def _together(shuffle=None):
+        out = []
+        for _i, (_k, _g) in enumerate(_long):
+            _a, _r = _running(_g, shuffle=_i if shuffle else None)
+            _ok = ~np.isnan(_a) & ~np.isnan(_r)
+            if _ok.sum() > 50 and np.std(_a[_ok]) > 0 and np.std(_r[_ok]) > 0:
+                out.append(np.corrcoef(_a[_ok], _r[_ok])[0, 1])
+        return np.array(out)
+
+    _corr, _corr_fake = _together(), _together(shuffle=True)
+    _cb = np.arange(-1, 1.05, 0.1)
+    _ax[3].hist(_corr_fake, bins=_cb, color=GREY, label="shuffled")
+    _ax[3].hist(_corr, bins=_cb, color=ORANGE, alpha=0.7, label="real")
+    _ax[3].axvline(0, color="k", lw=0.5)
+    _ax[3].set(title="Repeat against alternate, within a session", xlabel="Correlation of the two running curves")
+    _ax[3].legend()
     _fig.tight_layout()
-    mo.vstack([_fig, mo.md(f"Running window of {WINDOW} trials: neighbouring lags share trials, so the autocorrelation falls from 1 to about 0 over the first {WINDOW} trials in any case. A periodic return would show as a bump above the grey band later on.")])
+    _bigger = np.mean(np.array(_real) > np.array(_fake))
+    mo.vstack([_fig, mo.md(
+        f"{len(_long)} sessions of {MIN_TRIALS} trials or more. The swing of the alternate accuracy is bigger than in the "
+        f"shuffled session in **{_bigger:.0%}** of them (median SD {np.median(_real):.3f} against {np.median(_fake):.3f}). "
+        f"A running window of {WINDOW} trials makes neighbouring lags share trials, so both autocorrelations fall over the "
+        f"first {WINDOW} lags; what matters is whether the real one stays above the shuffled one (slow changes) and whether "
+        f"it comes back up later (a period). Correlation of the repeat and the alternate running curves: median "
+        f"**{np.median(_corr):+.2f}** against {np.median(_corr_fake):+.2f} shuffled; negative in {np.mean(_corr < 0):.0%} of "
+        f"the sessions ({np.mean(_corr_fake < 0):.0%} shuffled).")])
     return
 
 
@@ -498,29 +548,31 @@ def _(mo):
 
     Written after looking at the GAD2 cohort (15 December; sessions without injection, 9 mice).
 
-    **The sessions are the big bouts.** A session lasts 42 min (median, about 400 trials), and 3 sessions in 4 end before the maximum duration because the mouse leaves. Between sessions they rest 7.6 h (median), mostly set by the refractory period of the task, so these rests say little about the mouse. Sessions are spread evenly over the 24 hours, and accuracy and breaks hardly change with the hour.
-
-    **Within a session they work almost without stopping.** Pauses longer than 30 s are 1% of the trials, about 4 per session; 91% of the trials are in bouts of 50 trials or more. Many pauses come in the first 2 minutes: the mouse does a trial or two, then stops for a while.
+    **Within a session they work almost without stopping.** With each mouse's own threshold (2 SD above its mean time between trials, 24 to 88 s) there are about 5 pauses per session: **6 bouts of 41 trials** (median), and 90% of the trials are in bouts of 50 or more. The fixed thresholds agree: 30 s gives the same picture, 15 s cuts the sessions into many short bouts, 60 s into 2 or 3 long ones. Many pauses come in the first 2 minutes: the mouse does a trial or two, then stops for a while. Sessions last 42 min (median, about 400 trials); a quarter reach the maximum duration and the rest end when the mouse leaves.
 
     **They stop after an error.** This is the clearest result:
 
     - A pause follows **3.6% of the wrong trials and 0.3% of the correct ones** (12 times more), in every mouse, and the same after easy, medium and hard errors: it is the missing reward, not the difficulty. A bit more after an error with a fixation break.
     - The last trial before a pause is wrong in 70 to 85% of the cases. Accuracy also falls in the 2 or 3 trials before (hard trials: from 0.70 to 0.55).
-    - **They also leave the session after errors:** in the sessions they end, the last 5 trials are much worse (hard trials 0.44) than the last trials of the sessions that reach the maximum (0.63, against 0.68 earlier in those sessions).
+    - **They also leave the session after errors:** in the sessions the mouse ends (the only ones that say anything about its decision), the last 5 trials are much worse than the rest of the same sessions (hard trials 0.44 against about 0.70).
 
     **At the start of a bout:** more fixation breaks (75% in the first trial, down to 53% by the 9th) and a weaker effect of the last rewarded choice (0.53 against 0.8): after the pause the last trial counts less. The weight of the sound does not change.
 
-    **Through the session:** the trial rate falls (11 to 6 trials per minute), fixation breaks go up a little (0.51 to 0.58) and so does the weight of the sound, while accuracy stays about the same. Careful: the late minutes are only the sessions that last that long (a quarter of them reach 60 min), so part of this is which sessions are left.
+    **Through the session:** the trial rate falls (11 to 6 trials per minute), fixation breaks go up a little (0.51 to 0.58) and so does the weight of the sound, while accuracy stays about the same. Careful: the late minutes are only the sessions that last that long, so part of this is which sessions are left.
 
-    **Alternating is harder than repeating:** 90% correct when the correct side repeats, 72 to 75% when it alternates (the last rewarded choice pulls them to repeat). The difference does not come back periodically that we can see with a 40-trial running window: its autocorrelation is the same as with the trials shuffled. This is a coarse test; the GLM-HMM can still find states (`PLAN.md`, section 7).
+    **Alternating is harder than repeating:** 90% correct when the correct side repeats, 72 to 75% when it alternates (the last rewarded choice pulls them to repeat).
+
+    **The up and down of the alternate curve** (section 8) is real to look at, and the example sessions reproduce it, but these tests do not find structure behind it:
+
+    - Its swing is **the same as in the shuffled session** (median SD 0.076 against 0.078; bigger than the shuffled one in 49% of the sessions, which is chance). A running accuracy over alternate trials is noisy: there are few of them in a 50-trial window and the proportion is far from 1, so it waves more than the repeat curve even when nothing changes.
+    - No period: its autocorrelation follows the shuffled one.
+    - **No repeat-bias state:** if the mouse repeated more in some periods, the repeat and alternate curves would move in opposite directions. They are slightly **positively** correlated instead (median +0.06 against 0.00 shuffled; negative in 41% of the sessions against 50% shuffled): when one goes up the other tends to go up too, which is the signature of good and bad periods, not of alternating against repeating.
+
+    This does not rule out states: these are smoothed-curve tests, and a GLM-HMM works trial by trial and can separate a bias change from an accuracy change. It does say that the visible wave is not by itself evidence of them (`PLAN.md`, section 7.3).
 
     **Cautions.** The weights in the last positions of a bout are low partly because those trials were chosen for being followed by a pause, which is mostly after errors: low weights there are partly selection. The time of a pause is measured from the starts of the trials, so it includes the trial itself (about 4 s).
 
-    **Next:**
-
-    - The prediction for MK-801 was that **working bouts get shorter**. Here the clear "bouts" are the sessions, and the pauses within sessions are few and follow errors. So test both, against saline: session length and leaving early, and pauses within sessions; and whether MK-801 changes the pause after an error. (The drug sessions are `Manual`: compare with the saline sessions, not with these Auto sessions.)
-    - GLM-HMM: add "trials since the last pause" and "time in the session" as inputs to the transitions (GLM-HMM-T), and check whether a state comes before the pauses and the leaving. Look for the alternation state there.
-    - Repeat in the other cohorts (the dropdown above).
+    **Next:** MK-801 against saline (`drugs.py`), then the GLM-HMM, and the same in the other cohorts (the dropdown above).
     """)
     return
 

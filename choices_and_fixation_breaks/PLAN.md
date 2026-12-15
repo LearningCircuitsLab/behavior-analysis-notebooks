@@ -5,6 +5,7 @@ Working plan, started 2026-12-11. Everything of this project is in this folder (
 - `fixation_breaks_dataset.ipynb`: the data (only sessions from 25 July 2026, when the sound bug was fixed), saved in `~/asta_test/fixation_breaks_post_fix/`.
 - `choices.py` (marimo): kernels, history, the simplest good model of the choices, and the high tones (merged from `choices_and_fixation_breaks.ipynb` and `high_tones.ipynb`, 14 December).
 - `bouts.py` (marimo): working bouts, pauses and sessions, through the bout and the session, the alternation (section 7.1).
+- `drugs.py` (marimo): MK-801 against saline in the GAD2 mice (section 3).
 - `breaks.py` (marimo): the fixation breaks, leaving early and the changes of mind (merged from the breaks sections of `choices_and_fixation_breaks.ipynb` and `changes_of_mind.ipynb`).
 - Both run for any cohort of `COHORTS`: choose it in the notebook (`marimo edit choices.py`), or `marimo export html choices.py -o out.html -- --cohort PROJECT`. `exports/` has the HTML of the GAD2 cohort, with the figures.
 - `choice_models.py`: which simple GLM explains the choices (run it as a script).
@@ -52,7 +53,11 @@ Mice: 9 from COT_cannula_GAD2 (0.3 s hold, trained). Confirm in NUO066-070 and i
 - [ ] Are they more accurate after a break because they were sure, or because they hear the sound again? Compare trials with the same total sound heard. Each attempt plays the same sound from the start.
 - [ ] Sort out the 150-200 ms breaks, which go the other way (fewer when the side repeats).
 - [ ] Asta: ask `analyze-data` the main question without giving the answer.
-- [ ] Asta AutoDiscovery on GAD2 (25 July on), run 751e7d0e-0d60-4753-8045-ffdf5bd0bd87, 50 experiments, submitted 15 December: compare with our results. Files and metadata in `~/asta_test/autodiscovery_gad2/`.
+- [x] Asta AutoDiscovery on GAD2 (25 July on), run `751e7d0e-0d60-4753-8045-ffdf5bd0bd87`, 50 experiments, 15 December (2 h). Files, metadata and `results.json` in `~/asta_test/autodiscovery_gad2/`. It was given the task description and no answers.
+  - **It found on its own, matching us:** the temporal kernel peaks **late in the hold** (0.056 at 50-150 ms to 0.091 at 230 ms) and decays to ~0 during the run to the port (position 21: 0.007) - the same shape as our kernel, and an independent confirmation of the late-tone correction; the **side poke after a break follows the tones heard** before leaving (AUC 0.91); **pauses follow errors** (+2.4 s on the trial after an error) while the reaction time does not slow; through the session the **sound weight goes up** and perseveration does not; **longer gaps between trials give more breaks** (49.8% to 55.5%), as we see at the start of a bout; breaks are **more** likely when the evidence is clear, not when it is ambiguous.
+  - **New to us, worth following:** perseveration **decays with the time between trials** (OR 0.90 per log second, 8 of 9 mice); within the low band the **boundary frequency 9.22 kHz carries twice the weight of 5.0 kHz**, and the high band is flat (for the frequency kernel); after a break, a side poke **congruent** with the previous rewarded side gives 93% perseveration against 10% when incongruent.
+  - **Our open question, measured but not settled:** trials with breaks are more accurate (hard 64.8% to 72.3%), and it did not separate "heard the sound again" from "was sure" either.
+  - Verdict as a tool test: the analyses are sound and well powered, it reproduced our main results without being told them, and the hypotheses it rejects are mostly its own strawmen. It does not design the control that settles a confound.
 
 ## Why the high tones are ignored: settled 14 December
 
@@ -112,7 +117,11 @@ Step by step, each model must predict held-out sessions better than the one befo
   4. The effect of the last reward does not change.
   5. Fixation breaks: no direction predicted (we will report what we find as exploratory).
   - Saline sessions are also flagged `problem_drug` (the note mentions an injection), so all the analyses before this one use only sessions without injection.
-- [ ] Does MK-801 change the sound weight, its timing, the effect of the last reward, the states, or the breaks? Compare with saline, per mouse.
+- [x] 15 December, `drugs.py` (9 mice, 93 MK-801 and 102 saline sessions, paired Wilcoxon over the mice). **MK-801 at this dose does not touch the decision and speeds the mouse up:**
+  - Unchanged: accuracy (80.9 to 81.2%, every difficulty), the weight of the sound (0.055 to 0.051) and its timing (kernel centre 239 against 240 ms), the effect of the last reward (0.65 to 0.61), the held-out prediction (400 to 393). **Predictions 2, 3 and 4 hold.**
+  - Changed: **shorter sessions in all 9 mice** (51.5 to 49.3 min, p = 0.004), **faster reaction times in all 9** (0.297 to 0.272 s, p = 0.004), shorter time between trials (5.41 to 5.19 s, p = 0.039), more breaks per trial (1.53 to 1.71, p = 0.055) and more side pokes after a break (59 to 63%, p = 0.020).
+  - **Prediction 1 does not hold as written:** bouts within a session are not shorter (mean 85 to 106 trials, 7 of 9 up) and trials per session do not fall (388 to 399). The mouse leaves the box earlier instead. Note that the maximum duration censors the session length (45 to 39% of sessions reach it).
+- [ ] Muscimol against saline (3 mice, tail of striatum and superior colliculus), the same way.
 
 ## 4. Learning
 
@@ -153,7 +162,7 @@ Asked 11 December: choose the most informative plots, and add them to lecilab. O
 The idea (user, 14 December): Pillow's work (Ashwood 2022, Bolkan 2022) finds that mice switch between an **engaged** state (driven by the stimulus) and **disengaged** states (driven by history, or biased). This is clearest in head-fixed mice, which are forced to respond. A freely moving mouse that disengages can simply stop starting trials, so the states may look different: an **automatic** versus a **goal-directed** way of doing trials, and **working bouts** with rests between them.
 
 1. **Working bouts (no model needed, first):**
-   - [x] 15 December, `bouts.py` (GAD2): **the sessions are the big bouts** (42 min median; 3 in 4 end because the mouse leaves; rests of 7.6 h are set by the refractory period). Within sessions, pauses > 30 s are rare (about 4 per session) and **follow errors**: 3.6% of the wrong trials against 0.3% of the correct ones, the same at every difficulty (the missing reward). They also **leave the session after errors** (last 5 trials, hard: 0.44 against 0.63 when the session reaches the maximum). Start of a bout: more breaks, weaker effect of the last reward. Through the session: fewer trials per minute, a few more breaks, a slightly stronger sound weight. Repeat 90% against alternate 72-75%, with no periodic return seen with a 40-trial window.
+   - [x] 15 December, `bouts.py` (GAD2), bouts defined **within a session**, pause = 2 SD above each mouse's mean time between trials (the lab's definition, 24 to 88 s): about **6 bouts of 41 trials** per session, 90% of the trials in bouts of 50 or more (30 s gives the same, 15 s and 60 s are the checks). Pauses **follow errors**: 3.6% of the wrong trials against 0.3% of the correct ones, the same at every difficulty (the missing reward, not its difficulty). In the sessions **the mouse ends** (the only ones that say anything about its decision) the last 5 trials are much worse than the rest of the same sessions (hard 0.44 against about 0.70). Start of a bout: more fixation breaks (75% to 53%), weaker effect of the last reward (0.53 against 0.8). Through the session: fewer trials per minute, a few more breaks, a slightly stronger sound weight, accuracy flat.
    - Note: a trial starts before the center poke, so a pause sits inside the trial after it (checked in the raw data).
    - [ ] The same in the other cohorts.
    - [ ] **MK-801 against saline:** the user's result is that in freely moving mice MK-801 does not change accuracy but shortens the working bouts (head-fixed mice go more to the disengaged state). Reproduce it with the GAD2 MK-801 sessions: bout length, rest length, accuracy within bouts. Write the prediction before looking (section 3).
@@ -164,6 +173,7 @@ The idea (user, 14 December): Pillow's work (Ashwood 2022, Bolkan 2022) finds th
    - [ ] Breaks as part of the model: a state with more breaks (an "impatient" state), or the break as a second output. After one break another one is more likely: is it a state?
    - [ ] GLM-HMM-T (`U`): what moves the mouse between states: the last reward, a break, time in the session, the time since the last trial, the drug.
    - [ ] Changes of mind and leaving early, by state.
+   - Descriptive test of the alternation idea (15 December, `bouts.py` section 8): repeat 90% against alternate 72-75%. The **up and down of the alternate curve is not bigger than in the shuffled session** (median SD 0.076 against 0.078), has no period, and the repeat and alternate running curves are slightly **positively** correlated (+0.06 against 0.00), not negatively as a repeat-bias state would give. The visible wave is what a running accuracy over few alternate trials looks like. This does not rule out states, it only says the curve is not evidence of them: the GLM-HMM works trial by trial.
    - [ ] **Alternation state (user, 15 December):** in some periods of a session the mice may get worse in the trials where they have to alternate (the correct side is not the previous one), and these periods may come back periodically. A GLM-HMM with the "same side as the last choice" input can find it: a state with a strong repeat bias. Check its accuracy on repeat against alternate trials, how long it lasts and whether it comes back at a regular interval (autocorrelation of the state).
 4. **Automatic against goal-directed (an experiment, mice are training now):**
    - [ ] Give more reward in one port (blocks), and follow through the session how much the choice follows the reward value. Goal-directed: it follows the value; automatic: it does not. Does this fluctuate within a session, and with the states or bouts?

@@ -124,9 +124,13 @@ def history(table, lags=LAGS):
     return choices, rewards
 
 
-def load(project):
+def load(project, drugs=False):
     """
     The cloud-of-tones trials of a cohort with a side choice and a complete sound.
+
+    With drugs=True it returns instead the trials of the **injection** sessions (MK-801, muscimol, saline), which
+    `use` leaves out, with a column `drug` (the first word of the note, lowercase) and the weights w_low and w_high
+    fitted per mouse **and drug**. For `drugs.py`.
 
     Returns (trials, low, high, holds): low and high are the number of low and high tones at each position
     (trials x positions), holds the duration of each attempt (the last one is the completed hold). trials also has:
@@ -147,7 +151,13 @@ def load(project):
     choices, rewards = history(trials)
     past = {f"choice_{lag + 1}": choices[:, lag] for lag in range(LAGS)} | {f"reward_{lag + 1}": rewards[:, lag] for lag in range(LAGS)}
     trials = pd.concat([trials, pd.DataFrame(past)], axis=1)
-    keep = (trials["use"] & trials["stimulus_modality"].eq("auditory-cot")
+    if drugs:  # the injection sessions, which `use` leaves out: everything else must be in order
+        usable = (trials["problem_drug"] & ~trials["problem_stage"] & ~trials["problem_faulty_ports"]
+                  & ~trials["problem_no_choice"] & ~trials["problem_early_poke_punished"] & ~trials["problem_no_notes"])
+        trials["drug"] = trials["note"].str.strip().str.lower().str.split(",").str[0]
+    else:
+        usable = trials["use"]
+    keep = (usable & trials["stimulus_modality"].eq("auditory-cot")
             & trials["first_choice"].isin(["left", "right"])).to_numpy()
     trials = trials[keep].reset_index(drop=True)
     tones = np.load(FOLDER / "tones.npy", mmap_mode="r")
@@ -179,7 +189,8 @@ def load(project):
     tone_counts -= tone_counts.groupby(group.to_numpy()).transform("mean")
     conditions = pd.get_dummies(trials["difficulty"].astype(str) + trials["correct_side"].astype(str)).to_numpy(float)
     left = trials["first_choice"].eq("left").to_numpy()
-    for _, i in trials.groupby("subject", observed=True).indices.items():
+    by = ["subject", "drug"] if drugs else "subject"  # with drugs, each mouse weighs the tones differently per drug
+    for _, i in trials.groupby(by, observed=True).indices.items():
         trials.loc[i, ["w_low", "w_high"]] = fit(np.c_[tone_counts.to_numpy()[i], conditions[i]], left[i])[:2]
         trials.loc[i, ["mean_low", "mean_high"]] = low[i].mean(), high[i].mean()  # tones per position, on average
     return trials, low, high, holds
@@ -226,6 +237,6 @@ def lines(ax, x, w, color=BLUE, label=None, each=True):
 
 
 @functools.lru_cache(maxsize=None)
-def cached_load(project):
+def cached_load(project, drugs=False):
     """load(), kept in memory: for the sections that go through every cohort. Do not change what it returns."""
-    return load(project)
+    return load(project, drugs=drugs)
