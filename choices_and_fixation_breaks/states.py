@@ -1,6 +1,13 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = [
+#     "marimo>=0.26.1",
+# ]
+# ///
+
 import marimo
 
-__generated_with = "0.23.8"
+__generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
@@ -50,7 +57,18 @@ def _():
     NAMES = ["low tones", "high tones", "last choice rewarded", "last choice not rewarded", "bias"]
     STATE_COLORS = [BLUE, ORANGE, GREEN, "#8a5cd1"]
     mo.md("Fits read from `glmhmm_scores.csv`, `glmhmm_weights.csv` and `glmhmm_states.parquet`.")
-    return (BLUE, FOLDER, GREEN, GREY, INK, NAMES, ORANGE, STATE_COLORS, cached_load, for_kernels, markdown_table, mo, np, pd, plt)
+    return (
+        FOLDER,
+        GREY,
+        STATE_COLORS,
+        cached_load,
+        for_kernels,
+        markdown_table,
+        mo,
+        np,
+        pd,
+        plt,
+    )
 
 
 @app.cell(hide_code=True)
@@ -112,7 +130,7 @@ def _(FOLDER, GREY, mo, np, pd, plt):
     mo.vstack([_fig, mo.md(
         "| States | Bits per trial over 1 state | Mice for which it is the best |\n|---|---|---|\n"
         + "\n".join(f"| {_k} | {_gain[_k].mean():+.4f} | {(_best == _k).sum()} |" for _k in _gain.columns))])
-    return (scores,)
+    return
 
 
 @app.cell(hide_code=True)
@@ -137,7 +155,7 @@ def _(FOLDER, mo, pd):
 
 
 @app.cell
-def _(NAMES, STATE_COLORS, chosen, mo, np, pd, plt, weights):
+def _(STATE_COLORS, chosen, markdown_table, mo, plt, weights):
     part = weights[weights["states"].eq(chosen.value)].copy()
     part["sound"] = -part["low tones"]
     # order the states of each mouse by how much they use the sound
@@ -157,7 +175,7 @@ def _(NAMES, STATE_COLORS, chosen, mo, np, pd, plt, weights):
     _fig.tight_layout()
     _table = ordered.groupby("rank")[_show].mean().round(3)
     mo.vstack([_fig, mo.md("Mean over the 9 mice:\n\n" + markdown_table(_table, "State"))])
-    return ordered, part
+    return
 
 
 @app.cell(hide_code=True)
@@ -330,6 +348,7 @@ def _(STATE_COLORS, mo, np, pd, plt, trials):
         f"negative). A state that explains the wave would give a clearly negative correlation.")])
     return
 
+
 @app.cell
 def _(GREY, STATE_COLORS, mo, np, pd, plt, trials):
     from scipy.stats import wilcoxon as _wilcoxon
@@ -385,6 +404,7 @@ def _(GREY, STATE_COLORS, mo, np, pd, plt, trials):
         f"and in **{int((_per_mouse < 0).sum())} of the {len(_per_mouse)} mice** (p = {_p:.4f}). "
         f"So the wave is not an artefact of the state being read off the same errors.")])
     return
+
 
 @app.cell(hide_code=True)
 def _(mo):
