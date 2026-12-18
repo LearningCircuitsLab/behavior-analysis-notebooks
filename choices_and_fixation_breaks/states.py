@@ -19,9 +19,9 @@ def _(mo):
     GLM-HMM on the GAD2 mice (`PLAN.md`, section 7.2 and 7.3), with the lab's `glmhmmt`. The fits are made by **`glmhmm_fits.py`** in the `glmhmm` environment and read here:
 
     ```
-    /home/hmv/anaconda3/envs/glmhmm/bin/python glmhmm_fits.py recover   # first
-    /home/hmv/anaconda3/envs/glmhmm/bin/python glmhmm_fits.py states
-    /home/hmv/anaconda3/envs/glmhmm/bin/python glmhmm_fits.py drugs
+    /home/hmv/anaconda3/envs/glmhmm_claude/bin/python glmhmm_fits.py recover   # first
+    /home/hmv/anaconda3/envs/glmhmm_claude/bin/python glmhmm_fits.py states
+    /home/hmv/anaconda3/envs/glmhmm_claude/bin/python glmhmm_fits.py drugs
     ```
 
     **The model.** One model per mouse (states are its own), on the cloud-of-tones trials with a side choice, the modal hold and a choice in the trial before (`for_kernels`, as in `choices.py`). The choice of each trial is a logistic function of the **simplest good model** of `choices.py`: the number of low tones, the number of high tones, the last choice if it was rewarded, the last choice if it was not, and a bias; the weights of all five change with the state. The state follows a Markov chain, so a state lasts for a run of trials. The number of states is chosen on **held-out sessions**, not on the fit.
@@ -140,6 +140,8 @@ def _(mo):
 
     The weights of the full fit (every trial of the mouse), with the states of each mouse ordered by their **sound weight**: state 1 uses the sound most. The sound weight is shown as minus the weight of a low tone, so that a higher value means more weight on the sound; a positive bias is a pull to the left, and a positive history weight means repeating the last choice.
 
+    **The ordering is not by size.** With 3 states, state 1 is the *smallest* (3.8% of trials): its large sound weight comes with a bias of -4 to -11.5, which is a state that answers to the right almost whatever the sound, so its sound weight is barely constrained. The state the mouse spends its time in is state 2. Section 3b asks what the small state is worth.
+
     Choose the number of states below.
     """)
     return
@@ -175,6 +177,84 @@ def _(STATE_COLORS, chosen, markdown_table, mo, plt, weights):
     _fig.tight_layout()
     _table = ordered.groupby("rank")[_show].mean().round(3)
     mo.vstack([_fig, mo.md("Mean over the 9 mice:\n\n" + markdown_table(_table, "State"))])
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### 3b. What the small state is worth, and where the gain really comes from
+
+    Section 2 says that 3 states predict held-out sessions better than 2, and section 3 says that the state the ordering calls the first is only 3.8% of the trials. Those two together look wrong: how can a state the mouse is almost never in pay for itself?
+
+    It does not. `glmhmm_gain.py` refits 1, 2 and 3 states on the same session folds and keeps the **predictive log-likelihood of every held-out trial** (`p(choice | the past of the session, the sound)`), with the state the 3-state model predicts for it *before seeing the choice*. The gain of the third state can then be split over the states: how much of it is earned on the trials of each one.
+
+    The table below is that split, in bits per trial of the whole data (the contributions add up to the total). `certainty` is the mean of the largest predictive state probability: how sure the model is about the state of a trial *before* it sees the choice, and so how much the hard labels of section 4 onwards can be trusted.
+    """)
+    return
+
+
+@app.cell
+def _(FOLDER, STATE_COLORS, markdown_table, mo, np, pd, plt):
+    try:
+        _gain = pd.read_parquet(FOLDER / "glmhmm_gain.parquet")
+    except FileNotFoundError:
+        _gain = None
+    if _gain is None:
+        _out = mo.md("Run `glmhmm_gain.py` first.")
+    else:
+        _bits = 1 / np.log(2)
+        _per_mouse = _gain.groupby("subject")[["ll1", "ll2", "ll3"]].mean() * _bits
+        _rows = [f"| {_k} states | {(_per_mouse[f'll{_k}'] - _per_mouse['ll1']).mean():+.4f} |"
+                 f" {int(((_per_mouse[f'll{_k}'] - _per_mouse['ll1']) > 0).sum())} of {len(_per_mouse)} |"
+                 for _k in (2, 3)]
+        # the split of the 2 -> 3 gain over the states the 3-state model predicts
+        _gain["step"] = (_gain["ll3"] - _gain["ll2"]) * _bits
+        _split = _gain.groupby("rank3").agg(trials=("step", "size"), mean_gain=("step", "mean"))
+        _split["share of trials"] = _split["trials"] / _split["trials"].sum()
+        _split["contribution"] = _split["share of trials"] * _split["mean_gain"]
+        _split["certainty"] = _gain.groupby("rank3")["certainty3"].mean() if "certainty3" in _gain else np.nan
+        _fig, _ax = plt.subplots(1, 2, figsize=(8.5, 3.3))
+        _ax[0].bar(_split.index, _split["mean_gain"], color=[STATE_COLORS[_r - 1] for _r in _split.index])
+        _ax[0].set(xlabel="State the model predicts", ylabel="Bits per trial of that state",
+                   title="Gain of the third state, per trial", xticks=_split.index.tolist())
+        _ax[1].bar(_split.index, _split["contribution"], color=[STATE_COLORS[_r - 1] for _r in _split.index])
+        _ax[1].set(xlabel="State the model predicts", ylabel="Bits per trial of the whole data",
+                   title="Its share of the total gain", xticks=_split.index.tolist())
+        for _a in _ax:
+            _a.axhline(0, color="k", lw=0.5)
+        _fig.tight_layout()
+        _out = mo.vstack([_fig, mo.md(
+            "Held out, over 1 state (the same GLM without states):\n\n"
+            "| Model | Bits per trial | Mice that gain |\n|---|---|---|\n" + "\n".join(_rows)
+            + "\n\nWhere the step from 2 to 3 states is earned:\n\n"
+            + markdown_table(_split[["share of trials", "mean_gain", "contribution"]].round(4), "State", "{:.4g}"))])
+    _out
+    return
+
+
+@app.cell
+def _(markdown_table, mo, np, trials):
+    # A state with a bias of -9 should show itself as long runs of the same choice. Does it?
+    _lengths = np.empty(len(trials), int)
+    _at = 0
+    for _, _g in trials.sort_values("row").groupby("session_key", sort=False):
+        _ch = _g["first_choice"].to_numpy()
+        _cut = np.flatnonzero(np.r_[True, _ch[1:] != _ch[:-1], True])
+        _lengths[_at:_at + len(_g)] = np.repeat(np.diff(_cut), np.diff(_cut))
+        _at += len(_g)
+    _d = trials.sort_values("row").assign(choice_run=_lengths)
+    _t = _d.groupby("rank").agg(**{
+        "share of trials": ("row", lambda x: len(x) / len(_d)),
+        "run of the same choice": ("choice_run", "mean"),
+        "in a run longer than 5": ("choice_run", lambda x: (x > 5).mean()),
+        "accuracy": ("correct", "mean"),
+        "certainty of the label": ("certainty", "mean")})
+    mo.md("The trials of each state, labelled by the most likely state of the full fit:\n\n"
+          + markdown_table(_t.round(3), "State", "{:.4g}")
+          + "\n\nA mouse choosing each side independently sits in a run of 3.0 trials on average, weighted this way. "
+            "The repeating state is above it and the state that uses the sound is at it. A state with a bias of -9 "
+            "should be far above it, and is not: whatever the small state is, it does not hold the mouse on one side.")
     return
 
 
@@ -294,7 +374,41 @@ def _(mo):
 
     - **Accuracy on repeat and on alternate trials, in each state.** A repeat-bias state is worse on alternate trials than the other states, and the gap between the two bars is the signature.
     - **Is the alternate accuracy lower when the mouse is in that state?** Within each session, the correlation between the running share of the repeat-bias state and the running alternate accuracy. If the state explains the wave, this is clearly negative.
+
+    **"Repeat" here is a property of the task, not of the mouse.** `same_side_as_previous` compares the **correct side** of the trial with the correct side of the trial before it; it says nothing about what the mouse did. So "repeating helps" means *the mouse is more often right when the correct side stays put* — which is what a mouse that tends to hold its last choice must look like, since holding is right exactly when the side repeats.
+
+    That only follows if the side is drawn **independently of the behaviour**. The cell below checks it, because an antibias rule or correction trials would make the side depend on the mouse and produce the same gap for a trivial reason.
     """)
+    return
+
+
+@app.cell
+def _(markdown_table, mo, np, pd, trials):
+    # Is the correct side an independent coin, or does the task react to the mouse (antibias, correction trials)?
+    _t = trials[trials["previous_first_choice"].isin(["left", "right"]) & trials["same_side_as_previous"].notna()]
+    _rep = _t["same_side_as_previous"].astype(bool)
+    _runs = []
+    for _, _g in _t.groupby(["subject", "session_key"], sort=False):
+        _side = _g["correct_side"].to_numpy()
+        _cut = np.flatnonzero(np.r_[True, _side[1:] != _side[:-1], True])
+        _runs.append(np.diff(_cut))
+    _runs = np.concatenate(_runs)
+    _checks = pd.DataFrame({
+        "measured": [_rep.mean(),
+                     _rep[_t["previous_correct"].astype(bool)].mean(),
+                     _rep[~_t["previous_correct"].astype(bool)].mean(),
+                     _rep[_t["previous_first_choice"].eq("left")].mean(),
+                     _rep[_t["previous_first_choice"].eq("right")].mean(),
+                     _runs.mean(), (_runs > 4).mean()],
+        "if the side is a fair coin": [0.5, 0.5, 0.5, 0.5, 0.5, 2.0, 0.5 ** 4]},
+        index=["the correct side repeats", "... after a correct trial", "... after an error",
+               "... after the mouse chose left", "... after the mouse chose right",
+               "mean run of one side (trials)", "share of runs longer than 4"])
+    mo.md("The correct side of a trial, against what it would be if the task drew it as a fair coin:\n\n"
+          + markdown_table(_checks.round(4), "Check", "{:.4g}")
+          + f"\n\nThe task does not react to the mouse: every number sits on the independent value, over "
+            f"{len(_t):,} trials and {len(_runs):,} runs. There is no antibias rule and no correction trial here, "
+            f"so the repeat/alternate gap below is the mouse's doing, not the task's.")
     return
 
 

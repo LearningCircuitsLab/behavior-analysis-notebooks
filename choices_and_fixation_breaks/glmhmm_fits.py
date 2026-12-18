@@ -5,9 +5,9 @@ Fits the GLM-HMMs that `states.py` reads: the heavy part, run once as a script.
     python glmhmm_fits.py states       # 1 to 4 states per mouse, cross-validated by session
     python glmhmm_fits.py drugs        # the same states with MK-801 and saline, drug in the transitions
 
-Needs the `glmhmm` environment (the lab's `glmhmmt`), not `dev`:
+Needs the `glmhmm_claude` environment (the lab's `glmhmmt` and a current marimo), not `dev`:
 
-    /home/hmv/anaconda3/envs/glmhmm/bin/python glmhmm_fits.py states
+    /home/hmv/anaconda3/envs/glmhmm_claude/bin/python glmhmm_fits.py states
 
 Everything is written to FOLDER (common.py):
 
