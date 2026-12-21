@@ -21,7 +21,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 import lapse_penalty as penalty
 import model_zoo as zoo
-from common import FOLDER, cached_load, mix_of  # noqa: F401
+from common import FOLDER, cached_load
 
 import numpy as np
 import pandas as pd

@@ -16,10 +16,21 @@ Everything is written to FOLDER (common.py):
 - `glmhmm_weights.csv`: the weights of the full fit, one row per mouse, number of states and state.
 - `glmhmm_states.parquet`: one row per trial (`row` of trials.parquet) with the state probabilities.
 - `glmhmm_drugs.csv`, `glmhmm_drug_states.parquet`: the same for the injection sessions.
+
+
+SUPERSEDED (21 December). The model comparison is now `model_zoo.py`, which fits every model with the same
+code and scores them the same way; the base model is GLM + `lapse_history`. This file is the earlier route
+through the lab's `glmhmmt` package. It is kept because PLAN.md cites its recovery and stability checks,
+and because it is the only code here that fits a GLM-HMM-T (a drug or another input on the transitions).
+Do not start anything new from it.
 """
 
-import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # this file now lives in superseded/
+
+import subprocess
 import time
 
 import numpy as np

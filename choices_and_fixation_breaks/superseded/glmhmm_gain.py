@@ -13,10 +13,21 @@ Writes one file per mouse to FOLDER/glmhmm_parts (`gain_<mouse>.parquet`), then 
 One row per held-out trial: the log-likelihood under 1, 2 and 3 states (`ll1`, `ll2`, `ll3`), the state the 2-state
 and the 3-state model predict for it (`rank2`, `rank3`; rank 1 = the largest sound weight, as in states.py) and how
 sure they are of it (`certainty2`, `certainty3`), all of it *before* the choice of that trial is seen.
+
+
+SUPERSEDED (21 December). The model comparison is now `model_zoo.py`, which fits every model with the same
+code and scores them the same way; the base model is GLM + `lapse_history`. This file is the earlier route
+through the lab's `glmhmmt` package. It is kept because PLAN.md cites its recovery and stability checks,
+and because it is the only code here that fits a GLM-HMM-T (a drug or another input on the transitions).
+Do not start anything new from it.
 """
 
-import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # this file now lives in superseded/
+
+import subprocess
 import time
 
 import numpy as np

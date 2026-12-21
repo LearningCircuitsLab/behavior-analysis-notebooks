@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from choice_regressors import bends
-from glmhmm_fits import PROJECT
+from model_zoo import GAD2 as PROJECT
 
 BENDS = (5, 12, 25, 40)
 OUT = Path(__file__).parent / "exports"

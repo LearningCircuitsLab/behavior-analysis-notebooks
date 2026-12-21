@@ -16,12 +16,12 @@ def _(mo):
     mo.md(r"""
     # States: is the mouse in different modes while it works?
 
-    GLM-HMM on the GAD2 mice (`PLAN.md`, section 7.2 and 7.3), with the lab's `glmhmmt`. The fits are made by **`glmhmm_fits.py`** in the `glmhmm` environment and read here:
+    GLM-HMM on the GAD2 mice (`PLAN.md`, section 7.2 and 7.3), with the lab's `glmhmmt`. The fits are made by **`superseded/glmhmm_fits.py`** in the `glmhmm` environment and read here:
 
     ```
-    /home/hmv/anaconda3/envs/glmhmm_claude/bin/python glmhmm_fits.py recover   # first
-    /home/hmv/anaconda3/envs/glmhmm_claude/bin/python glmhmm_fits.py states
-    /home/hmv/anaconda3/envs/glmhmm_claude/bin/python glmhmm_fits.py drugs
+    /home/hmv/anaconda3/envs/glmhmm_claude/bin/python superseded/glmhmm_fits.py recover   # first
+    /home/hmv/anaconda3/envs/glmhmm_claude/bin/python superseded/glmhmm_fits.py states
+    /home/hmv/anaconda3/envs/glmhmm_claude/bin/python superseded/glmhmm_fits.py drugs
     ```
 
     **The model.** One model per mouse (states are its own), on the cloud-of-tones trials with a side choice, the modal hold and a choice in the trial before (`for_kernels`, as in `choices.py`). The choice of each trial is a logistic function of the **simplest good model** of `choices.py`: the number of low tones, the number of high tones, the last choice if it was rewarded, the last choice if it was not, and a bias; the weights of all five change with the state. The state follows a Markov chain, so a state lasts for a run of trials. The number of states is chosen on **held-out sessions**, not on the fit.
@@ -187,7 +187,7 @@ def _(mo):
 
     Section 2 says that 3 states predict held-out sessions better than 2, and section 3 says that the state the ordering calls the first is only 3.8% of the trials. Those two together look wrong: how can a state the mouse is almost never in pay for itself?
 
-    It does not. `glmhmm_gain.py` refits 1, 2 and 3 states on the same session folds and keeps the **predictive log-likelihood of every held-out trial** (`p(choice | the past of the session, the sound)`), with the state the 3-state model predicts for it *before seeing the choice*. The gain of the third state can then be split over the states: how much of it is earned on the trials of each one.
+    It does not. `superseded/glmhmm_gain.py` refits 1, 2 and 3 states on the same session folds and keeps the **predictive log-likelihood of every held-out trial** (`p(choice | the past of the session, the sound)`), with the state the 3-state model predicts for it *before seeing the choice*. The gain of the third state can then be split over the states: how much of it is earned on the trials of each one.
 
     The table below is that split, in bits per trial of the whole data (the contributions add up to the total). `certainty` is the mean of the largest predictive state probability: how sure the model is about the state of a trial *before* it sees the choice, and so how much the hard labels of section 4 onwards can be trusted.
     """)
@@ -201,7 +201,7 @@ def _(FOLDER, STATE_COLORS, markdown_table, mo, np, pd, plt):
     except FileNotFoundError:
         _gain = None
     if _gain is None:
-        _out = mo.md("Run `glmhmm_gain.py` first.")
+        _out = mo.md("Run `superseded/glmhmm_gain.py` first.")
     else:
         _bits = 1 / np.log(2)
         _per_mouse = _gain.groupby("subject")[["ll1", "ll2", "ll3"]].mean() * _bits

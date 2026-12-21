@@ -6,6 +6,7 @@ Is `model_zoo.py` right? Run it after every change there (`glmhmm_claude` enviro
 """
 
 import sys
+from pathlib import Path
 
 import model_zoo as zoo  # first: it sets one thread per process, before numpy
 
@@ -173,10 +174,10 @@ def recovery(data):
 
 def library(data):
     """The HMM against glmhmmt: the same predictions from the same parameters, and at least as good an optimum."""
-    import jax.numpy as jnp
     from glmhmmt import fit_glmhmm
 
-    from glmhmm_fits import NAMES, weights_of
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "superseded"))
+    from glmhmm_fits import NAMES, weights_of  # the earlier glmhmmt route, kept to check ours against it
 
     y, X, sessions, _ = min(data.values(), key=lambda d: len(d[0]))
     long = np.bincount(sessions)[sessions] > 1  # glmhmmt does not take sessions of one trial

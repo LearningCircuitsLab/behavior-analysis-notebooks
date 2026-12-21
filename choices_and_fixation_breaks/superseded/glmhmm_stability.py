@@ -23,9 +23,20 @@ Four questions, four tests (run them in this order; each writes its own file to 
    chosen by hand).
 
 Everything is per mouse, and per mouse the folds are whole sessions, as everywhere else in this folder.
+
+
+SUPERSEDED (21 December). The model comparison is now `model_zoo.py`, which fits every model with the same
+code and scores them the same way; the base model is GLM + `lapse_history`. This file is the earlier route
+through the lab's `glmhmmt` package. It is kept because PLAN.md cites its recovery and stability checks,
+and because it is the only code here that fits a GLM-HMM-T (a drug or another input on the transitions).
+Do not start anything new from it.
 """
 
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # this file now lives in superseded/
+
 import time
 
 import numpy as np
