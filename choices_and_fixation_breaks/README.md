@@ -34,7 +34,7 @@ them from there and writes its results back there. Figures go to `exports/`.
 | `model_compare.py` | Reads a run of `model_zoo.py` and prints the comparisons fixed in `PLAN.md` section 7. |
 | `model_checks.py` | Checks `model_zoo.py` against known answers, and against `glmhmmt`. **Run it after every change to `model_zoo.py`.** |
 | `choice_regressors.py` | Which regressors every model gets (chosen on the development mice only). |
-| `lapse_penalty.py` | The penalty on the lapse weights, and how its size was chosen (SD 2). |
+| `lapse_penalty.py` | The penalty on the lapse weights, and how its size was chosen (SD 2). **It also fits the base model**: `lapse_penalty.py bits` writes the held-out bits of every trial, and `base_model()` gives the weights, which the scripts below read. |
 | `drug_model.py` | MK-801 and saline in one model per mouse, with the simulations that say what size of effect the data can find. |
 | `history_start.py` | The model of Gupta et al. 2024 (history sets the start of an accumulator), in our folds. |
 | `choice_models.py` | The first, simple GLM comparison, per cohort. Older and much smaller than `model_zoo.py`; kept because `PLAN.md` cites it. |
@@ -44,9 +44,9 @@ them from there and writes its results back there. Figures go to `exports/`.
 | File | What it draws |
 |---|---|
 | `accuracy_over_time.py` | Accuracy through the training of each cohort. |
-| `history_psychometric.py` | The psychometric curve by what happened in the last trial. |
+| `history_psychometric.py` | The psychometric curve by what happened in the last trial, and what each model misses (base model from `lapse_penalty.py`). |
 | `kernels_short_hold.py` | Temporal kernels of the mice that hold 0.1 s. |
-| `lapses_and_bouts.py` | Whether lapses gather before a working bout ends. |
+| `lapses_and_bouts.py` | Whether lapses gather before a working bout ends (reads the base model from `lapse_penalty.py`). |
 
 **The notebooks** (marimo; each runs for any cohort of `common.COHORTS`)
 

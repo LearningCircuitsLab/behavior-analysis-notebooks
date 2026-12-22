@@ -28,6 +28,7 @@ from scipy.special import expit
 from scipy.stats import wilcoxon
 from sklearn.model_selection import GroupKFold
 
+import lapse_penalty as penalty
 import model_zoo as zoo
 
 plt.rcParams.update(STYLE)
@@ -58,17 +59,17 @@ def bouts():
 
 def posteriors():
     """Held-out P(lapse | choice), P(correct) expected by the model, and the trial's facts, for the 18 mice."""
-    fits = pd.read_parquet(FOLDER / "model_all_fits.parquet").query("model == 'lapse_history'")
-    saved = pd.read_parquet(FOLDER / "model_all_bits.parquet").query("model == 'lapse_history'").set_index("row")["bits"]
+    fits = penalty.base_model()  # the base model: GLM + history lapse, weights penalised with SD 2
+    saved = pd.read_parquet(penalty.BITS).set_index("row")["bits"]
     data, frames = zoo.mice_data("all"), zoo.mouse_trials("all")
     out = []
     for mouse, (y, X, sessions, row) in data.items():
         trials = frames[mouse][0]
         for fold, (_, test) in enumerate(GroupKFold(zoo.FOLDS).split(X, groups=sessions)):
-            f = fits[fits["subject"].eq(mouse) & fits["fold"].eq(fold)].iloc[0]
-            w = np.stack(f["weights"])
-            share = np.asarray(f["first"])[1]
-            left_listen, left_lapse = expit(X[test] @ w[0]), expit(X[test] @ w[1])
+            f = fits.loc[(mouse, fold)]
+            share = float(f["rate"])
+            left_listen = expit(X[test] @ np.asarray(f["w"]))
+            left_lapse = expit(X[test][:, penalty.LAPSE] @ np.asarray(f["v"]))
             yt = y[test]
             p_listen = np.where(yt == 1, left_listen, 1 - left_listen)
             p_lapse = np.where(yt == 1, left_lapse, 1 - left_lapse)

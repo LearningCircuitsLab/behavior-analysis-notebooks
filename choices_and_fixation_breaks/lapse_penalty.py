@@ -28,6 +28,8 @@ from sklearn.model_selection import GroupKFold
 
 NOW = zoo.RIDGE ** -0.5  # the penalty used until now, as an SD (about 71)
 SDS = [NOW, 5, 3, 2, 1.5, 1]
+CHOSEN = 2.0  # the penalty chosen on 21 December by the rule in PLAN.md, section 7: the base model uses it
+BITS = FOLDER / "lapse_penalty_bits.parquet"  # held-out bits of every trial under CHOSEN, for the other scripts
 STARTS = 20  # with 10, the fit of the first fold is already the one of the 100 starts of model_zoo.py, in the 18 mice
 LAPSE = list(zoo.LAPSES["lapse_history"])
 LAPSE_NAMES = ["last choice rewarded", "last choice not rewarded", "bias"]
@@ -98,6 +100,12 @@ def probability(w, v, rate, X):
     return (1 - rate) * expit(X @ w) + rate * expit(X[:, LAPSE] @ v)
 
 
+def parts_of(mouse, fold):
+    folder = FOLDER / "lapse_penalty_parts"
+    folder.mkdir(exist_ok=True)
+    return folder / f"{mouse}_{fold}.parquet"
+
+
 def one(job):
     mouse, fold, sd, (y, X, sessions, row), starts = job
     train, test = list(GroupKFold(zoo.FOLDS).split(X, groups=sessions))[fold]
@@ -106,9 +114,32 @@ def one(job):
     p = probability(w, v, rate, X[test])
     bits = zoo.score(np.c_[1 - p, p], y[test])
     per_session = pd.Series(bits).groupby(sessions[test]).agg(["sum", "size"])
+    if sd == CHOSEN:  # the base model: keep every trial, for the scripts that need the posterior
+        pd.DataFrame({"subject": mouse, "fold": fold, "row": row[test], "bits": bits}).to_parquet(
+            parts_of(mouse, fold), index=False)
     return {"subject": mouse, "fold": fold, "sd": sd, "w": w.tolist(), "v": v.tolist(), "rate": rate,
             "best": values.max(), "reached": int((values.max() - values < FAILS).sum()), "starts": starts,
             "sums": per_session["sum"].tolist(), "sizes": per_session["size"].tolist(), "seconds": time.time() - began}
+
+
+def bits():
+    """Only the chosen penalty, to write the held-out bits of every trial (the full `run` also writes them)."""
+    data = zoo.mice_data("all")
+    jobs = [(m, f, CHOSEN, data[m], STARTS) for m in sorted(data, key=lambda m: -len(data[m][0]))
+            for f in range(zoo.FOLDS)]
+    began = time.time()
+    with ProcessPoolExecutor(10) as pool:
+        list(pool.map(one, jobs))
+    parts = sorted((FOLDER / "lapse_penalty_parts").glob("*.parquet"))
+    table = pd.concat([pd.read_parquet(p) for p in parts], ignore_index=True)
+    table.to_parquet(BITS, index=False)
+    print(f"{len(jobs)} fits, {time.time() - began:.0f}s; {len(table)} held-out trials -> {BITS}")
+
+
+def base_model(sd=CHOSEN):
+    """The fits of the base model (GLM + history lapse with the chosen penalty): one row per mouse and fold."""
+    fits = pd.read_parquet(OUT)
+    return fits[fits["sd"].eq(sd)].set_index(["subject", "fold"]).sort_index()
 
 
 def check():
@@ -138,6 +169,9 @@ def run():
             if k % 60 == 0:
                 print(f"{k}/{len(jobs)}, {time.time() - began:.0f}s", flush=True)
     pd.DataFrame(done).to_parquet(OUT, index=False)
+    parts = sorted((FOLDER / "lapse_penalty_parts").glob("*.parquet"))
+    pd.concat([pd.read_parquet(p) for p in parts], ignore_index=True).to_parquet(BITS, index=False)
+    print(f"{len(parts)} folds of held-out trials -> {BITS}")
 
 
 def loss_table(fits):
@@ -226,4 +260,4 @@ def show():
 
 
 if __name__ == "__main__":
-    {"check": check, "run": run, "show": show}[sys.argv[1]]()
+    {"check": check, "run": run, "show": show, "bits": bits}[sys.argv[1]]()

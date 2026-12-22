@@ -30,6 +30,7 @@ from scipy.optimize import minimize
 from scipy.special import expit
 from scipy.stats import wilcoxon
 
+import lapse_penalty as penalty
 import model_zoo as zoo
 
 EXPORTS = Path(__file__).parent / "exports"
@@ -65,7 +66,9 @@ def held_out_left(bits, y):
 if __name__ == "__main__":
     data = zoo.mice_data("all")
     saved = pd.read_parquet(FOLDER / "model_all_bits.parquet")
-    saved = saved[saved["model"].isin(MODELS)]
+    saved = saved[saved["model"].eq("glm")]  # the GLM is unchanged by the penalty
+    base = pd.read_parquet(penalty.BITS).assign(model="lapse_history")  # the base model, with its penalty
+    saved = pd.concat([saved[["model", "subject", "row", "bits"]], base[["model", "subject", "row", "bits"]]])
     fresh = pd.read_csv(zoo.SESSIONS).query("role == 'confirmation'")["subject"].unique()
 
     curves, numbers = [], []
