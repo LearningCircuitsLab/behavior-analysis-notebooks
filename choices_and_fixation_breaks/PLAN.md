@@ -313,6 +313,50 @@ The other notebooks of `behavior-analysis-notebooks` were left as they were (14 
 - [ ] Look through them (`fixation_breaks_analysis`, `engagement_analysis`, `escape_analysis`, `unilateral_sound_analysis`, `Nuo_cannulas`, `2AFC_multisensory_blocks`, ...): what each one does, what is duplicated, what is now in lecilab, what still runs.
 - [ ] Organize them in folders by project, as this one; move the reusable code to lecilab; remove the dead code; a README with what is where.
 
+## 9. One fitter (written 22 December, to run the night of 22 December)
+
+Four files each contain their own code for fitting a choice model: `model_zoo.py`
+(the engine: GLM, lapses, mixtures, HMMs), `lapse_penalty.py` (the history lapse
+with a tunable penalty), `drug_model.py` (the history lapse plus five drug terms)
+and `history_start.py` (Gupta's accumulator, a different model family). Each was
+written because the previous one could not express the next model, and each
+re-implements the same surrounding machinery: split by session, fit from many
+starts, score in bits, save the parts, aggregate. The base model therefore has
+four definitions that can drift apart, which is what we spent 22 December fixing
+by hand.
+
+**What changes.** The model becomes a description rather than a file:
+
+- The penalty stops being the module constant `RIDGE` baked into the objective
+  and becomes a vector, one entry per weight, passed in. `RIDGE` everywhere is
+  the old behaviour; SD 2 on the three lapse weights is the base model.
+- A spec may name columns that interact with a per-trial condition (the drug),
+  which is just extra columns in the design.
+- One `one_fold` / `run` / `score` path, which always writes the held-out bits of
+  every trial, so no analysis has to refit anything to get them.
+
+`lapse_penalty.py` and `drug_model.py` keep only what is theirs: the choice of
+penalty and the null-distribution test. `history_start.py` keeps its own
+likelihood but uses the shared folds and scoring.
+
+**The test, fixed before running.** Refit the 18 mice, 5 folds, every model of
+the frozen comparison with the merged fitter and the old penalty, and the base
+model at SD 2.
+
+- Every bits-per-trial must match the stored table (`model_all_bits.parquet`,
+  `lapse_penalty_bits.parquet`) to within **0.01 thousandths**.
+- `model_checks.py` must pass unchanged, the `glmhmmt` comparison included.
+- Any mismatch beyond that: revert the merge and keep the four files. Nothing in
+  this plan is rewritten on the basis of a merged fit until it has matched.
+
+**How it runs.** Overnight, the same way as the first comparison (about 900 fits,
+10 workers). Nothing downstream is repointed until the match is confirmed in the
+morning.
+
+**From 22 December the code is commented** so that a human can read it without
+running it: what each function is for, and why anything non-obvious is done that
+way.
+
 ## Literature
 
 Based on 24 searches, not a complete review. "Open" means that we found no paper doing it.
