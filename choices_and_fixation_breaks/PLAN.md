@@ -353,6 +353,43 @@ model at SD 2.
 10 workers). Nothing downstream is repointed until the match is confirmed in the
 morning.
 
+**What was written on the evening of 22 December.** The penalty of `model_zoo.py`
+is now a matrix, one number per weight, built by `penalty_of()` and carried by the
+model's name: `lapse_history` is the old penalty everywhere, `lapse_history@2` is
+the base model. `lapse_penalty.py` lost its own optimiser (51 lines) and fits
+through `model_zoo.fit`. `merge_check.py` refits the ten models of section 7 and
+the base model into their own folder of parts and compares them trial by trial
+with the published tables; it was started at 19:48.
+
+**The result, 23 December.** The seven cheap models, 630 fits, 2.7 million
+held-out trials, 92 minutes.
+
+- The six models that `model_zoo.py` fitted before (`glm`, `lapse`, `lapse_side`,
+  `lapse_history`, `mix2`, `hmm2`) come back **identical**: the largest difference
+  in any trial of any mouse is 0.0000 thousandths of a bit. The change to the
+  engine moved nothing.
+- The base model, `lapse_history@2`, does not pass the rule as written: the
+  largest difference in a single trial is **0.0139 thousandths** in NUO063
+  (0.001 to 0.006 in the other mice), against the 0.01 fixed beforehand. But its
+  published bits came from the other optimiser, and the two find the *same* fit:
+  the training objective of the merged fitter is the same to **1e-14 in all 90
+  fits** (90 of 90 better or equal), and the mean difference in held-out bits is
+  0 to six decimals. What is left is the last digits of the weights, which a
+  near-certain prediction turns into 1e-5 of a bit on one trial.
+- The rule compared the largest difference of any single trial, which is a
+  harsher statistic than the mean we quote everywhere. **Whether to keep the
+  merge or revert is the user's call, 23 December.** Nothing downstream has been
+  repointed.
+- `mix3`, `hmm3`, `mix4` and `hmm4` were not fitted: the script stops before them
+  when the quick models do not match, as it was written to.
+
+**What was not merged.** `drug_model.py` keeps its own objective. Its drug term on
+the lapse *rate* is not a weight but the probability of the component, which the
+engine computes in its forward pass and cannot yet take from a per-trial covariate.
+Merging it would mean changing that pass, which every model shares. `history_start.py`
+keeps its own likelihood (a different model family) and borrows only the folds and
+the score.
+
 **From 22 December the code is commented** so that a human can read it without
 running it: what each function is for, and why anything non-obvious is done that
 way.

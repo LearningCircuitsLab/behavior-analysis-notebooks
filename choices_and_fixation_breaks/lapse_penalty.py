@@ -9,7 +9,8 @@ The model is `lapse_history` of `model_zoo.py`, with the same data, folds and sc
 
     P(left) = (1 - rate) x logistic(w . regressors) + rate x logistic(v . [last choice rewarded, not rewarded, 1])
 
-Only the penalty on v changes: a Gaussian centred on 0, with standard deviation SD.
+Only the penalty on v changes: a Gaussian centred on 0, with standard deviation SD. The fitting itself is
+`model_zoo.fit`, which takes the penalty from the name of the model (`lapse_history@2`): there is one fitter.
 """
 
 import sys
@@ -21,9 +22,7 @@ from common import FOLDER
 
 import numpy as np
 import pandas as pd
-from numba import njit
-from scipy.optimize import check_grad, minimize
-from scipy.special import expit, log_expit
+from scipy.special import expit
 from sklearn.model_selection import GroupKFold
 
 NOW = zoo.RIDGE ** -0.5  # the penalty used until now, as an SD (about 71)
@@ -37,66 +36,18 @@ OUT = FOLDER / "lapse_penalty.parquet"
 FAILS = 1e-6  # a start reached the best fit if it is closer than this (log-likelihood per trial)
 
 
-@njit(cache=True)
-def pass_over(Z, sign, V, w, v, a):
-    """Log-likelihood, its slopes for w and v, and the expected number of lapses, in one pass over the trials."""
-    total, lapses, dw, dv = 0.0, 0.0, np.zeros(len(w)), np.zeros(len(v))
-    rate = 1 / (1 + np.exp(-a))
-    log_rate, log_rest = -np.log1p(np.exp(-a)), -np.log1p(np.exp(a))
-    for t in range(len(sign)):
-        zw = zv = 0.0
-        for j in range(len(w)):
-            zw += Z[t, j] * w[j]
-        for j in range(len(v)):
-            zv += V[t, j] * v[j]
-        zw, zv = zw * sign[t], zv * sign[t]
-        ew, ev = np.exp(-abs(zw)), np.exp(-abs(zv))
-        main = log_rest + min(zw, 0.0) - np.log1p(ew)
-        lapse = log_rate + min(zv, 0.0) - np.log1p(ev)
-        top = max(main, lapse)
-        ll = top + np.log1p(np.exp(min(main, lapse) - top))
-        share = np.exp(lapse - ll)  # P(lapse | the choice)
-        total += ll
-        lapses += share
-        # P(the other choice) of each part
-        gw = (1 - share) * sign[t] * (ew if zw > 0 else 1.0) / (1 + ew)
-        gv = share * sign[t] * (ev if zv > 0 else 1.0) / (1 + ev)
-        for j in range(len(w)):
-            dw[j] += gw * Z[t, j]
-        for j in range(len(v)):
-            dv[j] += gv * V[t, j]
-    return total, dw, dv, lapses - len(sign) * rate
+def model_name(sd):
+    """The name of the base model with this penalty, for `model_zoo.spec_of` (the old penalty is the plain name)."""
+    return "lapse_history" if sd == NOW else f"lapse_history@{sd}"
 
 
-def cost(p, Z, sign, V, scale, sd):
-    """Minus the log-likelihood and the penalties, per trial, and its gradient. p: w (in units), v, logit(rate)."""
-    d, n = Z.shape[1], len(sign)
-    w, v, a = p[:d], p[d:-1], p[-1]
-    total, dw, dv, da = pass_over(Z, sign, V, w, v, a)
-    raw = w @ scale
-    value = (total - 0.5 * zoo.RIDGE * raw @ raw - 0.5 * v @ v / sd**2
-             + zoo.PSEUDO * (log_expit(a) + log_expit(-a)))
-    slopes = np.r_[dw - zoo.RIDGE * scale @ raw, dv - v / sd**2, da + zoo.PSEUDO * (1 - 2 * expit(a))]
-    return -value / n, -slopes / n
-
-
-def fit(y, X, sd, starts=STARTS, seed=0):
-    """(w, v, rate, value of each start), the best of `starts`."""
-    scale, sign, V = zoo.units(X), 2.0 * y - 1, X[:, LAPSE]
-    Z, V = np.ascontiguousarray(X @ scale.T), np.ascontiguousarray(V)  # the regressors in the units of the optimiser
-    runs = []
-    for start in range(starts):
-        rng = np.random.default_rng([seed, start])
-        begin = np.r_[rng.normal(0, 2 / np.sqrt(X.shape[1]), X.shape[1]), rng.normal(0, min(sd, 3), len(LAPSE)),
-                      rng.uniform(-4, 0)]
-        runs.append(minimize(cost, begin, jac=True, method="L-BFGS-B", args=(Z, sign, V, scale, sd),
-                             options={"maxiter": 2000, "maxfun": 4000, "maxcor": 20, "ftol": 1e-13, "gtol": 1e-7}))
-    best = min(runs, key=lambda r: r.fun).x
-    w, v, rate = best[: X.shape[1]] @ scale, best[X.shape[1]:-1], expit(best[-1])
-    return w, v, rate, np.array([-r.fun for r in runs])
+def pieces(fitted):
+    """(w, v, rate) of a fitted two-component lapse: the weights of the main part, of the lapse, and its share."""
+    return fitted.weights[0], fitted.weights[1][LAPSE], float(fitted.first[1])
 
 
 def probability(w, v, rate, X):
+    """P(left) under the base model: the main part and the lapse, weighted by the lapse rate."""
     return (1 - rate) * expit(X @ w) + rate * expit(X[:, LAPSE] @ v)
 
 
@@ -107,19 +58,21 @@ def parts_of(mouse, fold):
 
 
 def one(job):
+    """One mouse and fold: fit the base model with this penalty on the training sessions, score the held-out ones."""
     mouse, fold, sd, (y, X, sessions, row), starts = job
     train, test = list(GroupKFold(zoo.FOLDS).split(X, groups=sessions))[fold]
     began = time.time()
-    w, v, rate, values = fit(y[train], X[train], sd, starts)
-    p = probability(w, v, rate, X[test])
-    bits = zoo.score(np.c_[1 - p, p], y[test])
+    fitted = zoo.fit(model_name(sd), y[train], X[train], sessions[train], starts=starts)
+    w, v, rate = pieces(fitted)
+    bits = zoo.score(zoo.predict(fitted, y[test], X[test], sessions[test]), y[test])
     per_session = pd.Series(bits).groupby(sessions[test]).agg(["sum", "size"])
     if sd == CHOSEN:  # the base model: keep every trial, for the scripts that need the posterior
         pd.DataFrame({"subject": mouse, "fold": fold, "row": row[test], "bits": bits}).to_parquet(
             parts_of(mouse, fold), index=False)
     return {"subject": mouse, "fold": fold, "sd": sd, "w": w.tolist(), "v": v.tolist(), "rate": rate,
-            "best": values.max(), "reached": int((values.max() - values < FAILS).sum()), "starts": starts,
-            "sums": per_session["sum"].tolist(), "sizes": per_session["size"].tolist(), "seconds": time.time() - began}
+            "best": fitted.value, "reached": int((fitted.starts.max() - fitted.starts < FAILS).sum()),
+            "starts": starts, "sums": per_session["sum"].tolist(), "sizes": per_session["size"].tolist(),
+            "seconds": time.time() - began}
 
 
 def bits():
@@ -143,14 +96,10 @@ def base_model(sd=CHOSEN):
 
 
 def check():
+    """The old penalty must give back exactly what model_zoo.py got when it fitted `lapse_history` itself."""
     data = zoo.mice_data("all")
     old = pd.read_parquet(FOLDER / "model_all_fits.parquet")
     old = old[old["model"].eq("lapse_history")].set_index(["subject", "fold"])["best"]
-    y, X = data["NUO070"][:2]
-    Z, scale = X @ zoo.units(X).T, zoo.units(X)
-    p = np.random.default_rng(1).normal(0, 1, X.shape[1] + 4)
-    args = (Z, 2.0 * y - 1, X[:, LAPSE], scale, 2.0)
-    print("gradient error:", check_grad(lambda q: cost(q, *args)[0], lambda q: cost(q, *args)[1], p))
     with ProcessPoolExecutor(10) as pool:
         for r in pool.map(one, [(m, 0, NOW, data[m], 10) for m in data]):
             print(f"{r['subject']}: value minus model_zoo's {r['best'] - old[r['subject'], 0]:+.1e}, "

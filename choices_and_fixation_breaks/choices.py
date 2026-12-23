@@ -38,6 +38,8 @@ def _():
     import pandas as pd
     from matplotlib.colors import LinearSegmentedColormap
 
+    from lecilab_behavior_analysis.plots import tone_map_plot
+
     from choice_models import compare_loaded
     from common import (BLUE, COHORTS, FREQUENCIES, GREEN, GREY, INK, LAGS, ORANGE,
                         POSITIONS, SOUND_START, STYLE, TONE_STEP, cached_load, cohort_from_arguments, fit, for_kernels,
@@ -68,6 +70,7 @@ def _():
         for_kernels,
         frequencies,
         heard,
+        tone_map_plot,
         lines,
         mice_of,
         mo,
@@ -576,6 +579,148 @@ def _(
             title="Choices in new sessions: each mouse, and the mean", ylim=(0, None))
     _fig2.tight_layout()
     mo.vstack([_fig, _fig2, model_gains.rename(columns=lambda n: n.replace("\n", " ")).round(1)])
+    return (SHRINK,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### The same map, lined up on the leave, and in the trials without a break
+
+    The map above puts every trial on the same clock, the start of the sound, and takes every trial. Two things can
+    hide a real pattern in it:
+
+    - The mice leave at different moments (section 4), so the same column is "early sound" in one trial and "on the
+      way out" in another. The first map below lines every trial up on **the moment it leaves the center**: column 0
+      is the first tone that starts after the leave, and the map runs 350 ms either side of it. All the trials are in
+      it, those with a break included, each one on the leave that ends its fixation. A trial only has the columns its
+      sound reaches, so a trial that leaves early has no late columns and one that leaves late has no early ones:
+      **the bars above the map say how many trials each column is made of**, and the columns at the edges are made of
+      few.
+    - A trial with a fixation break is cut short and restarted, so its sound is not the sound of a clean trial. The
+      second map takes **only the trials without a break**, lined up on the start of the sound as before. There every
+      column has every trial, so the bars above show something else: **when the mice leave the center**. The vertical
+      line is the hold they are asked for.
+
+    The first panel of each map is **one regression over the trials of all the mice at once**, not the mean of their
+    maps: the tones are already residuals within mouse, side and difficulty, and the nuisance columns are per mouse,
+    so pooling the trials uses all of them without mixing the mice up.
+    """)
+    return
+
+
+@app.cell
+def _(
+    DIVERGING,
+    FREQUENCIES,
+    POSITIONS,
+    SOUND_START,
+    SHRINK,
+    TONE_STEP,
+    broke,
+    conditions,
+    different,
+    fit,
+    groups,
+    heard,
+    hold_asked,
+    holds,
+    kHz,
+    last_trial,
+    left,
+    mice,
+    mo,
+    np,
+    pd,
+    plt,
+    tone_map_plot,
+    tones_of,
+    trials,
+):
+    AROUND_LEAVE = np.arange(-17, 18)  # the tone positions within 350 ms of the leave (one position is 20 ms)
+
+
+    def frequency_time_maps(relative=None, use=None):
+        """
+        A weight for every frequency and tone position.
+
+        Returns (maps, trials, together): the weights of each mouse (mice x frequencies x positions), how many
+        trials each position is made of (mice x positions), and the weights of ONE regression over the trials of
+        all the mice at once (frequencies x positions).
+
+        The tones are already residuals within mouse, side and difficulty, and the nuisance columns of the pooled
+        regression are per mouse (one for every mouse, side and difficulty, and the last trial of each mouse on
+        its own), so pooling does not let the bias of one mouse stand for another's.
+
+        `relative` is None: the positions of the sound itself, lined up on its start, and every trial has them
+        all. Otherwise those positions around the moment the mouse leaves the center, and a trial only has the
+        ones that fall inside its sound; the ones it does not have count as "as usual" (the mean of its group), so
+        they pull the weight neither way. `use`: which trials to take (all of them by default).
+        """
+        keep = np.ones(len(trials), bool) if use is None else use
+        maps, counted, blocks, rows = [], [], [], []
+        for _i in mice.values():
+            taken = _i[keep[_i]]
+            these = trials.iloc[taken]
+            tones = tones_of(these)  # trials x frequencies x positions
+            has = np.ones((len(these), tones.shape[2]), bool)
+            if relative is not None:
+                at = heard(these["completed_hold"].to_numpy()).sum(1)[:, None] + relative[None, :]
+                has = (at >= 0) & (at < POSITIONS)
+                at = np.clip(at, 0, POSITIONS - 1)[:, None, :].repeat(FREQUENCIES, 1)
+                tones = np.take_along_axis(tones, at, 2)
+            columns = tones.shape[2]
+            # the mean of the mouse, side and difficulty, over the trials that have the position; what a trial
+            # does not have becomes that mean, and so 0 after subtracting it
+            flat = pd.DataFrame(np.where(has[:, None, :].repeat(FREQUENCIES, 1), tones, np.nan)
+                                .reshape(len(these), -1))
+            x = (flat - flat.groupby(groups[taken]).transform("mean")).fillna(0).to_numpy(np.float32) * SHRINK
+            w = fit(np.c_[x, conditions[taken], last_trial[taken]], left[taken])
+            maps.append(w[: FREQUENCIES * columns].reshape(FREQUENCIES, columns) * SHRINK)
+            counted.append(has.sum(0))
+            blocks.append(x)
+            rows.append(taken)
+
+        order = np.concatenate(rows)
+        subject = trials["subject"].to_numpy()[order]
+        nuisance = [pd.get_dummies(pd.Series(groups[order])).to_numpy(np.float32)]
+        nuisance += [last_trial[order].astype(np.float32) * (subject == _m)[:, None] for _m in mice]
+        pooled = fit(np.hstack([np.vstack(blocks), *nuisance]), left[order])
+        return (np.array(maps), np.array(counted),
+                pooled[: FREQUENCIES * columns].reshape(FREQUENCIES, columns) * SHRINK)
+
+
+    def draw_maps(maps, counts, together, edges, title, mark, xlabel, counts_label):
+        """All the mice in one regression, and the one mouse that uses the high tones, on the same colour scale."""
+        _fig, _axes = plt.subplots(1, 2, figsize=(11, 4), sharey=True, layout="constrained")
+        for _ax, _w, _n, _name in [(_axes[0], together, counts.sum(0), "All the mice together"),
+                                   (_axes[1], maps[different], counts[different], list(mice)[different])]:
+            tone_map_plot(_w, edges, counts=_n, frequencies=kHz, split=FREQUENCIES / 2 - 0.5, mark=mark, ax=_ax,
+                          vmax=np.abs(together).max(), colormap=DIVERGING, xlabel=xlabel,
+                          counts_label=counts_label, ylabel="Frequency (kHz)" if _ax is _axes[0] else "")
+            _ax.child_axes[0].set_title(_name, fontsize=10)
+            _ax.set_xlabel("")
+        _fig.supxlabel(xlabel, fontsize=10)
+        _fig.colorbar(_axes[0].images[0], ax=_axes, label="Weight (below 0: to the right)", pad=0.02)
+        _fig.suptitle(title, fontsize=11)
+        return _fig
+
+
+    on_leave, on_leave_trials, on_leave_all = frequency_time_maps(AROUND_LEAVE)
+    clean, _, clean_all = frequency_time_maps(use=~broke)
+
+    # the second map has every trial in every column, so its bars show when the mice leave instead
+    _edges = (np.arange(POSITIONS + 1)) * TONE_STEP * 1000
+    _leaving = (holds[:, 0] - SOUND_START) * 1000
+    _when = np.array([np.histogram(_leaving[_i[~broke[_i]]], _edges)[0] for _i in mice.values()])
+
+    _fig = draw_maps(on_leave, on_leave_trials, on_leave_all,
+                     (AROUND_LEAVE[0] - 0.5 + np.arange(len(AROUND_LEAVE) + 1))
+                     * TONE_STEP * 1000, "Every trial, lined up on the leave", 0,
+                     "Start of the tone, from leaving the center (ms)", "Trials")
+    _fig2 = draw_maps(clean, _when, clean_all, _edges, f"Only the trials without a break (hold asked: {hold_asked} s)",
+                      (hold_asked - SOUND_START) * 1000, "Time from the start of the sound (ms)", "Leaves")
+    mo.vstack([_fig, _fig2])
     return
 
 

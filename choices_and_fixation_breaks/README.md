@@ -30,13 +30,14 @@ them from there and writes its results back there. Figures go to `exports/`.
 
 | File | What it is |
 |---|---|
-| `model_zoo.py` | Every model of the choices — GLM, lapses, mixtures, HMMs — fitted by the same code and scored the same way on held-out sessions. Also the main dataset and which mice are for development and which for confirmation. |
+| `model_zoo.py` | Every model of the choices — GLM, lapses, mixtures, HMMs — fitted by the same code and scored the same way on held-out sessions. The penalty on the weights is a matrix carried by the name of the model (`lapse_history@2`: the base model). Also the main dataset and which mice are for development and which for confirmation. |
 | `model_compare.py` | Reads a run of `model_zoo.py` and prints the comparisons fixed in `PLAN.md` section 7. |
 | `model_checks.py` | Checks `model_zoo.py` against known answers, and against `glmhmmt`. **Run it after every change to `model_zoo.py`.** |
 | `choice_regressors.py` | Which regressors every model gets (chosen on the development mice only). |
-| `lapse_penalty.py` | The penalty on the lapse weights, and how its size was chosen (SD 2). **It also fits the base model**: `lapse_penalty.py bits` writes the held-out bits of every trial, and `base_model()` gives the weights, which the scripts below read. |
+| `lapse_penalty.py` | The penalty on the lapse weights, and how its size was chosen (SD 2). It fits through `model_zoo.fit`, so there is one fitter. **It also fits the base model**: `lapse_penalty.py bits` writes the held-out bits of every trial, and `base_model()` gives the weights, which the scripts below read. |
 | `drug_model.py` | MK-801 and saline in one model per mouse, with the simulations that say what size of effect the data can find. |
 | `history_start.py` | The model of Gupta et al. 2024 (history sets the start of an accumulator), in our folds. |
+| `merge_check.py` | Refits the whole frozen comparison with the merged fitter and compares it trial by trial with the published tables (`PLAN.md`, section 9). |
 | `choice_models.py` | The first, simple GLM comparison, per cohort. Older and much smaller than `model_zoo.py`; kept because `PLAN.md` cites it. |
 
 **Figures that stand on their own** (each writes one file into `exports/`)
@@ -52,7 +53,7 @@ them from there and writes its results back there. Figures go to `exports/`.
 
 | File | What it is |
 |---|---|
-| `choices.py` | Kernels, history, the high tones. Its model-comparison section is older than `model_zoo.py`. |
+| `choices.py` | Kernels, history, the high tones. The frequency-by-time maps come three ways: every trial on the start of the sound, every trial on the moment of leaving, and the trials without a break. Its model-comparison section is older than `model_zoo.py`. |
 | `bouts.py` | Working bouts, pauses, and the course of a session. |
 | `breaks.py` | The fixation breaks, leaving early, changes of mind. |
 | `drugs.py` | MK-801 against saline: speed, bouts, kernels, and the three preparations apart. |

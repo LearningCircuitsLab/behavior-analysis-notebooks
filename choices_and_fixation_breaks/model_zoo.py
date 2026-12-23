@@ -166,6 +166,7 @@ class Spec(NamedTuple):
     states: int
     sequence: bool  # does the component depend on the component of the trial before?
     lapse: tuple | None  # the columns that the last component can use, if it is a lapse: () is a coin flip
+    lapse_sd: float | None = None  # SD of the penalty on the lapse weights; None: RIDGE, as on every other weight
 
 
 # the last choice and the bias: the same positions in `regressors` and in the smaller model of the checks
@@ -183,14 +184,36 @@ class Fitted(NamedTuple):
 
 
 def spec_of(name):
+    """
+    The model behind a name. A lapse may carry its own penalty: `lapse_history@2` is the base model, whose lapse
+    weights are penalised with SD 2 (PLAN.md, section 7) instead of the RIDGE that every other weight gets.
+    """
+    name, _, sd = name.partition("@")
+    sd = float(sd) if sd else None
     if name == "glm":
         return Spec(1, False, None)
     if name in LAPSES:
-        return Spec(2, False, LAPSES[name])
+        return Spec(2, False, LAPSES[name], sd)
+    if sd is not None:
+        raise ValueError("only a lapse can have its own penalty")
     found = re.fullmatch(r"(mix|hmm)([2-9])", name)
     if not found:
         raise ValueError(f"unknown model: {name}")
     return Spec(int(found[2]), found[1] == "hmm", None)
+
+
+def penalty_of(spec, d):
+    """
+    How hard each weight is pulled towards 0 (components x regressors): the precision of a Gaussian prior on it.
+
+    Every weight gets RIDGE, which is what glmhmmt uses and is so weak that it only keeps the fit from running away.
+    The weights of a lapse may get their own, stronger penalty: a lapse is a few trials, so without one its weights
+    are decided by a handful of them and the fit has many near-equal optima.
+    """
+    pen = np.full((spec.states, d), RIDGE)
+    if spec.lapse is not None and spec.lapse_sd is not None:
+        pen[-1, np.arange(d)[list(spec.lapse)]] = spec.lapse_sd ** -2
+    return pen
 
 
 def columns_of(spec, d):
@@ -271,7 +294,7 @@ def _backward(before, after, new, transitions):
 
 
 @njit(cache=True)
-def _objective(y, X, share, w):
+def _objective(y, X, share, w, pen):
     total = 0.0
     for t in range(len(y)):
         z = 0.0
@@ -280,16 +303,16 @@ def _objective(y, X, share, w):
         if y[t] == 0:
             z = -z
         total += share[t] * (-np.log1p(np.exp(-z)) if z > 0 else z - np.log1p(np.exp(z)))
-    return total - 0.5 * RIDGE * np.sum(w * w)
+    return total - 0.5 * np.sum(pen * w * w)
 
 
 @njit(cache=True)
-def _newton(y, X, share, w, steps):
+def _newton(y, X, share, w, pen, steps):
     """Weighted logistic regression: Newton steps from w, halved until they do not make the objective worse."""
     d = len(w)
-    value = _objective(y, X, share, w)
+    value = _objective(y, X, share, w, pen)
     for _ in range(steps):
-        gradient, hessian = -RIDGE * w, RIDGE * np.eye(d)
+        gradient, hessian = -pen * w, np.diag(pen)
         for t in range(len(y)):
             z = 0.0
             for j in range(d):
@@ -303,7 +326,7 @@ def _newton(y, X, share, w, steps):
         step, length, better = np.linalg.solve(hessian, gradient), 1.0, False
         while length > 1e-6:
             candidate = w + length * step
-            got = _objective(y, X, share, candidate)
+            got = _objective(y, X, share, candidate, pen)
             if got >= value:
                 better = got - value > 1e-10
                 w, value = candidate, got
@@ -315,7 +338,7 @@ def _newton(y, X, share, w, steps):
 
 
 @njit(cache=True)
-def _em(y, X, new, w, first, transitions, sequence, last, max_iters, tolerance):
+def _em(y, X, new, w, first, transitions, sequence, last, pen, max_iters, tolerance):
     """One run of EM. `last`: the columns that the last component can use. Returns the parameters and the value after each iteration, which must never go down."""
     n, K = len(y), len(w)
     X_last = np.empty((n, len(last)))
@@ -324,7 +347,7 @@ def _em(y, X, new, w, first, transitions, sequence, last, max_iters, tolerance):
     values = np.empty(max_iters)
     for iteration in range(max_iters):
         before, after, ll = _forward(_log_choice(y, X, w), new, first, transitions)
-        values[iteration] = ll.sum() - 0.5 * RIDGE * np.sum(w * w) + PSEUDO * np.sum(np.log(first))
+        values[iteration] = ll.sum() - 0.5 * np.sum(pen * w * w) + PSEUDO * np.sum(np.log(first))
         if sequence:
             values[iteration] += PSEUDO * np.sum(np.log(transitions))
         values[iteration] /= n
@@ -354,9 +377,10 @@ def _em(y, X, new, w, first, transitions, sequence, last, max_iters, tolerance):
         w = w.copy()
         for k in range(K if len(last) == X.shape[1] else K - 1):
             # with one component there is nothing to alternate with: solve it in one go
-            w[k] = _newton(y, X, share[:, k].copy(), w[k].copy(), 2 if K > 1 else 50)
+            w[k] = _newton(y, X, share[:, k].copy(), w[k].copy(), pen[k].copy(), 2 if K > 1 else 50)
         if 0 < len(last) < X.shape[1]:
-            w[K - 1][last] = _newton(y, X_last, share[:, K - 1].copy(), w[K - 1][last].copy(), 2)
+            w[K - 1][last] = _newton(y, X_last, share[:, K - 1].copy(), w[K - 1][last].copy(),
+                                     pen[K - 1][last].copy(), 2)
     return w, first, transitions, values[: iteration + 1]
 
 
@@ -369,7 +393,7 @@ def weights_from(parameters, spec, scales, d):
     return w, at
 
 
-def objective(parameters, y, X, new, spec, scales):
+def objective(parameters, y, X, new, spec, scales, pen):
     """
     Minus what EM maximises, per trial, and its gradient (from the expected counts of one forward-backward pass).
 
@@ -390,24 +414,24 @@ def objective(parameters, y, X, new, spec, scales):
     else:
         share = after
         counts = share.sum(0, keepdims=True) + PSEUDO
-    value = ll.sum() - 0.5 * RIDGE * np.sum(w**2) + PSEUDO * logs.sum()
+    value = ll.sum() - 0.5 * np.sum(pen * w**2) + PSEUDO * logs.sum()
     error = y[:, None] - 1 / (1 + np.exp(-np.clip(X @ w.T, -500, 500)))
-    slopes = (share * error).T @ X - RIDGE * w
+    slopes = (share * error).T @ X - pen * w
     to_weights = np.concatenate([slopes[k, columns] @ scale.T
                                  for k, (columns, scale) in enumerate(zip(columns_of(spec, d), scales))])
     to_logs = counts - counts.sum(1, keepdims=True) * rows
     return -value / n, -np.r_[to_weights, to_logs.ravel()] / n
 
 
-def one_start(y, X, new, spec, seed, start, max_iters=MAX_ITERS):
+def one_start(y, X, new, spec, seed, start, pen, max_iters=MAX_ITERS):
     """EM and then L-BFGS from one starting point. Returns (weights, first, transitions, value, iterations, flat?)."""
     w, first, transitions, _ = _em(y, X, new, *starting_point(X, spec, seed, start), spec.sequence,
-                                   columns_of(spec, X.shape[1])[-1], EM_ITERS, 0.0)
+                                   columns_of(spec, X.shape[1])[-1], pen, EM_ITERS, 0.0)
     columns, scales = columns_of(spec, X.shape[1]), units_of(spec, X)
     begin = np.concatenate([np.linalg.solve(scale.T, w[k, c]) for k, (c, scale) in enumerate(zip(columns, scales))])
     rows = np.vstack([first, transitions]) if spec.sequence else first[None]
     found = minimize(objective, np.r_[begin, np.log(rows).ravel()], jac=True, method="L-BFGS-B",
-                     args=(y, X, new, spec, scales), options={"maxiter": max_iters, "maxfun": 2 * max_iters,
+                     args=(y, X, new, spec, scales, pen), options={"maxiter": max_iters, "maxfun": 2 * max_iters,
                                                               "maxcor": 20, "ftol": 1e-13, "gtol": 1e-7})
     w, used = weights_from(found.x, spec, scales, X.shape[1])
     logs = found.x[used:].reshape(-1, spec.states)
@@ -448,7 +472,8 @@ def fit(name, y, X, sessions, seed=0, starts=STARTS, max_iters=MAX_ITERS):
     """The best of `starts` starting points, for any model."""
     spec, new = spec_of(name), session_starts(sessions)
     y, X = np.asarray(y, np.int64), np.ascontiguousarray(X, float)
-    runs = [one_start(y, X, new, spec, seed, s, max_iters)
+    pen = penalty_of(spec, X.shape[1])
+    runs = [one_start(y, X, new, spec, seed, s, pen, max_iters)
             for s in range(1 if spec.states == 1 else starts)]  # one component has a single optimum
     final = np.array([run[3] for run in runs])
     w, first, transitions = runs[int(np.argmax(final))][:3]
